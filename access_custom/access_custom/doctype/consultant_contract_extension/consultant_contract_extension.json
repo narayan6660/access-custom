@@ -26,7 +26,9 @@
   "sec_details",
   "extension_reason",
   "revised_scope",
+  "contract_template",
   "extension_appendix",
+  "extension_date",
   "amended_from",
   "workflow_state",
   "sec_approvals",
@@ -96,7 +98,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Draft\nPending Team Lead Approval\nPending HR Review\nPending CEO Approval\nApproved\nRejected\nReturned for Revision",
+   "options": "Draft\nPending Team Lead Approval\nPending HR Review\nPending CEO Approval\nCEO Approved\nContract Extended\nApproved\nRejected\nReturned for Revision",
    "default": "Draft"
   },
   {
@@ -162,10 +164,21 @@
    "label": "Revised Scope / Deliverables"
   },
   {
+   "fieldname": "contract_template",
+   "fieldtype": "Link",
+   "label": "Extension Contract Template",
+   "options": "Contract Template"
+  },
+  {
    "fieldname": "extension_appendix",
    "fieldtype": "Attach",
    "label": "Extension Agreement / Appendix (PDF)",
    "allow_on_submit": 1
+  },
+  {
+   "fieldname": "extension_date",
+   "fieldtype": "Date",
+   "label": "Extension / Documentation Date"
   },
   {
    "fieldname": "amended_from",
@@ -313,6 +326,32 @@
    "role": "Contract Manager",
    "share": 1,
    "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 0,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "CEO Approver",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 0,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Team Lead",
+   "share": 1,
+   "submit": 0,
    "write": 1
   }
  ],

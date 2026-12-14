@@ -705,5 +705,12 @@
   "modified": "2026-11-16 11:57:27.965444",
   "name": "Submit Annual Appraisal",
   "workflow_action_name": "Submit Annual Appraisal"
+ },
+ {
+  "docstatus": 0,
+  "doctype": "Workflow Action Master",
+  "modified": "2026-12-09 17:29:02.791095",
+  "name": "Extend Contract",
+  "workflow_action_name": "Extend Contract"
  }
 ]

@@ -1,0 +1,51 @@
+{
+ "charts": [],
+ "content": "[{\"id\": \"lib_hdr_1\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Video Learning & Knowledge Library</b></span>\", \"col\": 12}}, {\"id\": \"lib_sc_1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Video Library Item\", \"col\": 6}}, {\"id\": \"lib_sc_2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Video Progress Tracker\", \"col\": 6}}, {\"id\": \"lib_sp_1\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"lib_cb_1\", \"type\": \"custom_block\", \"data\": {\"custom_block_name\": \"Library Video Dashboard\", \"col\": 12}}]",
+ "creation": "2026-11-26 16:00:00",
+ "custom_blocks": [
+  {
+   "custom_block_name": "Library Video Dashboard",
+   "label": "Library Video Dashboard"
+  }
+ ],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 1,
+ "icon": "video",
+ "idx": 0,
+ "indicator_color": "",
+ "is_hidden": 0,
+ "label": "Library",
+ "links": [],
+ "modified": "2026-12-03 13:22:30.276491",
+ "modified_by": "Administrator",
+ "module": "Access Custom",
+ "name": "Library",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [],
+ "sequence_id": 10.5,
+ "shortcuts": [
+  {
+   "color": "Blue",
+   "doc_view": "List",
+   "label": "Video Library Item",
+   "link_to": "Video Library Item",
+   "type": "DocType"
+  },
+  {
+   "color": "Green",
+   "doc_view": "",
+   "label": "Video Progress Tracker",
+   "link_to": "Video Progress Tracker",
+   "report_ref_doctype": "Employee Video Progress",
+   "type": "Report"
+  }
+ ],
+ "title": "Library"
+}

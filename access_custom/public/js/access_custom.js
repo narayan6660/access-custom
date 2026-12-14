@@ -345,15 +345,72 @@ setInterval(patchGridRowForm, 300);
 (function() {
     function autoSelectEmploymentContractPrintFormat() {
         var route = frappe.get_route ? frappe.get_route() : [];
-        if (!route || route[0] !== "print" || route[1] !== "Employment Contract" || !route[2]) return;
+        if (!route || route[0] !== "print" || !route[2]) return;
+        if (route[1] !== "Employment Contract" && route[1] !== "Employment Contract Extension" && route[1] !== "Consultant Contract Extension") return;
 
         var docname = route.slice(2).join("/");
+        var routeKey = route[1] + "::" + docname;
         var $sidebar = $('.print-preview-sidebar');
         var $selector = $sidebar.find('[data-fieldname="print_format"] input, select[data-fieldname="print_format"]');
-        
+
         if ($selector.length) {
+            if ($selector.data("ecAutoAppliedKey") === routeKey) return;
             var cur_val = $selector.val();
-            if (!cur_val || cur_val === "Standard") {
+            if (!cur_val || cur_val === "Standard" || cur_val === "AQH Employment Contract Template" || $selector.data("ecAutoAppliedKey") !== routeKey) {
+                if (route[1] === "Consultant Contract Extension") {
+                    frappe.db.get_value("Consultant Contract Extension", docname, ["contract_template", "organization"]).then(function(r) {
+                        if (r && r.message) {
+                            var fmt = r.message.contract_template;
+                            if (!fmt && r.message.organization) {
+                                var org = (r.message.organization || "").toLowerCase();
+                                if (org.indexOf("affordable quality health") !== -1 || org.indexOf("aqh") !== -1) {
+                                    fmt = "AQH Consultant Contract Extension Template";
+                                } else if (org.indexOf("quality") !== -1 || org.indexOf("qha") !== -1) {
+                                    fmt = "QHA Consultant Contract Extension Template";
+                                } else if (org.indexOf("usa") !== -1) {
+                                    fmt = "AHI USA Consultant Contract Extension Template";
+                                } else if (org.indexOf("mena") !== -1) {
+                                    fmt = "AHI MENA Consultant Contract Extension Template";
+                                }
+                            }
+                            $selector.data("ecAutoAppliedKey", routeKey);
+                            if (fmt && $selector.val() !== fmt) {
+                                $selector.val(fmt).trigger("change");
+                            }
+                        }
+                    });
+                    return;
+                }
+
+                if (route[1] === "Employment Contract Extension") {
+                    frappe.db.get_value("Employment Contract Extension", docname, ["contract_template", "organization"]).then(function(r) {
+                        if (r && r.message) {
+                            var fmt = r.message.contract_template;
+                            if (!fmt && r.message.organization) {
+                                var org = (r.message.organization || "").toLowerCase();
+                                if (org.indexOf("liaison") !== -1 || org.indexOf("-lo") !== -1) {
+                                    fmt = "AHI LO Employment Contract Extension Template";
+                                } else if (org.indexOf("affordable quality health") !== -1 || org.indexOf("aqh") !== -1) {
+                                    fmt = "AQH Employment Contract Extension Template";
+                                } else if (org.indexOf("usa") !== -1) {
+                                    fmt = "AHI USA Employment Contract Extension Template";
+                                } else if (org.indexOf("sea") !== -1 || org.indexOf("southeast asia") !== -1) {
+                                    fmt = "AHI SEA Employment Contract Extension Template";
+                                } else if (org.indexOf("mena") !== -1) {
+                                    fmt = "AHI MENA Employment Contract Extension Template";
+                                } else if (org.indexOf("quality") !== -1 || org.indexOf("qha") !== -1) {
+                                    fmt = "QHA Employment Contract Extension Template";
+                                }
+                            }
+                            $selector.data("ecAutoAppliedKey", routeKey);
+                            if (fmt && $selector.val() !== fmt) {
+                                $selector.val(fmt).trigger("change");
+                            }
+                        }
+                    });
+                    return;
+                }
+
                 frappe.db.get_value("Employment Contract", docname, ["contract_template", "requesting_organization"]).then(function(r) {
                     if (r && r.message) {
                         var fmt = r.message.contract_template;
@@ -372,6 +429,7 @@ setInterval(patchGridRowForm, 300);
                             }
                         }
                         fmt = fmt || "AQH Employment Contract Template";
+                        $selector.data("ecAutoAppliedKey", routeKey);
                         if ($selector.val() !== fmt) {
                             $selector.val(fmt).trigger("change");
                         }
@@ -385,5 +443,128 @@ setInterval(patchGridRowForm, 300);
         setTimeout(autoSelectEmploymentContractPrintFormat, 100);
         setTimeout(autoSelectEmploymentContractPrintFormat, 400);
         setTimeout(autoSelectEmploymentContractPrintFormat, 1000);
+    });
+})();
+
+// ============================================================
+
+// ============================================================
+// ACCESS CUSTOM: Workspace Breadcrumb Overrides (Contract Mgmt & Library)
+// ============================================================
+(function () {
+    const WORKSPACE_MAP = {
+        "Employment Contract": "Contract Mgmt",
+        "Employment Contract Extension": "Contract Mgmt",
+        "Consultant Contract": "Contract Mgmt",
+        "Test Customer Contract": "Contract Mgmt",
+        "Customer Contract": "Contract Mgmt",
+        "Consultant Master": "Contract Mgmt",
+        "Consultant Contract Extension": "Contract Mgmt",
+        "Consultant Contract Amendment": "Contract Mgmt",
+        "Consultant Contract Termination": "Contract Mgmt",
+        "Video Library Item": "Library",
+        "Employee Video Progress": "Library"
+    };
+
+    function patchBreadcrumbs() {
+        if (typeof frappe === "undefined" || !frappe.breadcrumbs) return;
+
+        if (!frappe.breadcrumbs._custom_workspace_mapped) {
+            frappe.breadcrumbs._custom_workspace_mapped = true;
+
+            const orig_set_workspace = frappe.breadcrumbs.set_workspace;
+            frappe.breadcrumbs.set_workspace = function (breadcrumbs) {
+                if (breadcrumbs && breadcrumbs.doctype && WORKSPACE_MAP[breadcrumbs.doctype]) {
+                    breadcrumbs.workspace = WORKSPACE_MAP[breadcrumbs.doctype];
+                    return;
+                }
+                return orig_set_workspace.apply(this, arguments);
+            };
+        }
+    }
+
+    patchBreadcrumbs();
+    $(document).on("app_ready page-change route-change", patchBreadcrumbs);
+})();
+
+// ============================================================
+// ACCESS CUSTOM: Library Workspace Shortcut Visibility
+// ============================================================
+(function () {
+    function isLibraryWorkspace() {
+        var route = typeof frappe !== "undefined" && frappe.get_route ? frappe.get_route() : [];
+        if (route && route[0] === "Workspaces" && route[1] === "Library") {
+            return true;
+        }
+        return window.location && window.location.pathname && window.location.pathname.toLowerCase().indexOf("/app/library") !== -1;
+    }
+
+    function applyLibraryShortcutVisibility() {
+        if (typeof frappe === "undefined" || !frappe.user || !frappe.session) return;
+
+        var styleId = "access-library-shortcut-visibility-style";
+        var existingStyle = document.getElementById(styleId);
+
+        if (!isLibraryWorkspace()) {
+            if (existingStyle) existingStyle.remove();
+            return;
+        }
+
+        var isCrmManager = (
+            frappe.session.user === "Administrator" ||
+            frappe.user.has_role("CRM Manager")
+        );
+        var isTrackerViewer = isCrmManager;
+
+        var cssRules = [];
+        if (!isCrmManager) {
+            cssRules.push(
+                '.codex-editor .ce-block:has([shortcut_name="Video Library Item"]), ' +
+                '.codex-editor .ce-block:has([aria-label="Video Library Item"]) { display: none !important; }'
+            );
+        }
+        if (!isTrackerViewer) {
+            cssRules.push(
+                '.codex-editor .ce-block:has([shortcut_name="Video Progress Tracker"]), ' +
+                '.codex-editor .ce-block:has([aria-label="Video Progress Tracker"]) { display: none !important; }'
+            );
+        }
+        if (!isCrmManager && !isTrackerViewer) {
+            cssRules.push('.codex-editor .ce-block:has(.spacer) { display: none !important; }');
+        }
+
+        if (cssRules.length) {
+            if (!existingStyle) {
+                existingStyle = document.createElement("style");
+                existingStyle.id = styleId;
+                (document.head || document.documentElement).appendChild(existingStyle);
+            }
+            existingStyle.textContent = cssRules.join("\n");
+        } else if (existingStyle) {
+            existingStyle.remove();
+        }
+
+        // Also enforce directly via DOM (fallback & spacer cleanup)
+        var $container = $(".codex-editor");
+        if ($container.length) {
+            $container.find('[shortcut_name="Video Library Item"], [aria-label="Video Library Item"]').each(function () {
+                $(this).closest(".ce-block").toggle(isCrmManager);
+            });
+            $container.find('[shortcut_name="Video Progress Tracker"], [aria-label="Video Progress Tracker"]').each(function () {
+                $(this).closest(".ce-block").toggle(isTrackerViewer);
+            });
+            if (!isCrmManager && !isTrackerViewer) {
+                $container.find(".spacer").closest(".ce-block").hide();
+            }
+        }
+    }
+
+    applyLibraryShortcutVisibility();
+    $(document).on("app_ready page-change route-change", function () {
+        applyLibraryShortcutVisibility();
+        setTimeout(applyLibraryShortcutVisibility, 80);
+        setTimeout(applyLibraryShortcutVisibility, 300);
+        setTimeout(applyLibraryShortcutVisibility, 800);
+        setTimeout(applyLibraryShortcutVisibility, 1500);
     });
 })();

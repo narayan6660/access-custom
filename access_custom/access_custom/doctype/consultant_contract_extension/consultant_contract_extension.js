@@ -3,6 +3,12 @@
 
 frappe.ui.form.on("Consultant Contract Extension", {
     onload(frm) {
+        frm.set_query("contract_template", function() {
+            return {
+                query: "access_custom.access_custom.doctype.consultant_contract_extension.consultant_contract_extension.get_consultant_extension_templates",
+                filters: { company: frm.doc.organization || "" }
+            };
+        });
         frm.set_query("team_lead_approver", function() {
             return {
                 query: "access_custom.access_custom.doctype.consultant_contract.consultant_contract.get_approver_users",
@@ -22,6 +28,7 @@ frappe.ui.form.on("Consultant Contract Extension", {
             };
         });
         inject_extension_styles();
+        auto_select_cce_template(frm);
         setup_auto_calc(frm);
         apply_form_lockdown(frm);
         apply_section_visibility(frm);
@@ -43,6 +50,7 @@ frappe.ui.form.on("Consultant Contract Extension", {
 
     refresh(frm) {
         inject_extension_styles();
+        auto_select_cce_template(frm);
         setup_auto_calc(frm);
         apply_status_indicator(frm);
         apply_form_lockdown(frm);
@@ -103,10 +111,17 @@ frappe.ui.form.on("Consultant Contract Extension", {
                     if (!frm.doc.ceo_approver && m.ceo_approver) {
                         frm.set_value("ceo_approver", m.ceo_approver);
                     }
+                    auto_select_cce_template(frm, true);
                     setup_auto_calc(frm);
                 }
             });
+        } else {
+            frm.set_value("contract_template", "");
         }
+    },
+
+    organization(frm) {
+        auto_select_cce_template(frm, true);
     },
 
     extension_months(frm) {
@@ -130,9 +145,14 @@ frappe.ui.form.on("Consultant Contract Extension", {
         }
         apply_section_visibility(frm);
         render_extension_progress_tracker(frm);
-        if (frm.doc.extension_appendix && frm.doc.docstatus === 1) {
+        if (frm.doc.extension_appendix && !frm.is_new() && (frm.doc.docstatus === 0 || frm.doc.docstatus === 1)) {
             frm.save();
         }
+    },
+
+    extension_date(frm) {
+        apply_section_visibility(frm);
+        render_extension_progress_tracker(frm);
     },
 
     before_workflow_action: async function(frm) {
@@ -141,6 +161,45 @@ frappe.ui.form.on("Consultant Contract Extension", {
         let action_lower = action.toLowerCase();
         let user = frappe.session.user;
         let is_admin = (user === "Administrator") || (frappe.user_roles && frappe.user_roles.includes("System Manager"));
+
+        if (action === "Extend Contract" || state === "CEO Approved") {
+            let is_cm_authorized = (user === frm.doc.owner) ||
+                (frappe.user_roles && frappe.user_roles.includes("Contract Manager")) ||
+                is_admin;
+            if (!is_cm_authorized) {
+                frappe.msgprint({
+                    title: __("Not Authorized"),
+                    indicator: "red",
+                    message: __("Only the <b>Contract Manager</b> is authorized to upload documentation and extend this contract.")
+                });
+                return Promise.reject("NOT_AUTHORIZED");
+            }
+            let missing_doc = !frm.doc.extension_appendix;
+            let missing_date = !frm.doc.extension_date;
+            if (missing_doc || missing_date) {
+                let title = (missing_doc && missing_date)
+                    ? __("Extension Document & Date Required")
+                    : (missing_doc ? __("Signed Extension Document Required") : __("Extension / Documentation Date Required"));
+                let msg = (missing_doc && missing_date)
+                    ? __("Please upload the signed <b>Extension Agreement / Appendix (PDF)</b> and select the <b>Extension / Documentation Date</b> in the <b>Documentation</b> section first before extending the contract.")
+                    : (missing_doc
+                        ? __("Please upload the signed <b>Extension Agreement / Appendix (PDF)</b> in the <b>Documentation</b> section first before extending the contract.")
+                        : __("Please select the <b>Extension / Documentation Date</b> in the <b>Documentation</b> section first before extending the contract."));
+                frappe.msgprint({
+                    title: title,
+                    indicator: "orange",
+                    message: msg
+                });
+                return Promise.reject("DOCUMENTATION_INCOMPLETE");
+            }
+            if (!validate_pdf_attachment(frm, "extension_appendix")) {
+                return Promise.reject("INVALID_DOCUMENT");
+            }
+            if (frm.is_dirty()) {
+                await frm.save();
+            }
+            return Promise.resolve();
+        }
 
         let decision_field = "";
         let remarks_field = "";
@@ -432,6 +491,33 @@ frappe.ui.form.on("Consultant Contract Extension", {
     }
 });
 
+function auto_select_cce_template(frm, force) {
+    if (!frm || !frm.doc) return;
+    if (frm.doc.docstatus && frm.doc.docstatus !== 0) return;
+    if (!frm.doc.organization) {
+        if (force && frm.doc.contract_template) {
+            frm.set_value("contract_template", "");
+        }
+        return;
+    }
+    if (frm.doc.contract_template && !force) return;
+
+    frappe.call({
+        method: "access_custom.access_custom.doctype.consultant_contract_extension.consultant_contract_extension.check_company_has_extension_template",
+        args: { company: frm.doc.organization },
+        callback: function(r) {
+            let res = r.message || {};
+            if (res.has_template && res.template_name) {
+                if (frm.doc.contract_template !== res.template_name) {
+                    frm.set_value("contract_template", res.template_name);
+                }
+            } else if (force && frm.doc.contract_template) {
+                frm.set_value("contract_template", "");
+            }
+        }
+    });
+}
+
 function setup_auto_calc(frm) {
     if (frm.doc.current_end_date && frm.doc.extension_months) {
         let new_end = frappe.datetime.add_months(frm.doc.current_end_date, parseInt(frm.doc.extension_months));
@@ -452,7 +538,9 @@ function apply_status_indicator(frm) {
         color = "gray";
     } else if (state.startsWith("Pending")) {
         color = "orange";
-    } else if (state === "Approved") {
+    } else if (state === "CEO Approved") {
+        color = "blue";
+    } else if (state === "Contract Extended" || state === "Approved") {
         color = "green";
     } else if (state === "Rejected") {
         color = "red";
@@ -473,6 +561,7 @@ function apply_form_lockdown(frm) {
     let lock_inputs = !is_draft_or_revision && !frm.is_new();
     const core_fields = [
         "contract",
+        "contract_template",
         "extension_months",
         "revised_fee",
         "extension_reason",
@@ -496,13 +585,16 @@ function apply_form_lockdown(frm) {
 function apply_section_visibility(frm) {
     if (!frm.doc) return;
     let state = frm.doc.workflow_state || frm.doc.status || "Draft";
-    let is_ceo_approved = (state === "Approved") || (frm.doc.ceo_decision && frm.doc.ceo_decision.includes("Approved"));
+    let is_finalized = (state === "Contract Extended" || state === "Approved" || frm.doc.docstatus === 1);
+    let is_ceo_approved = is_finalized || (state === "CEO Approved");
 
-    // Documentation section & extension_appendix: strictly hidden until CEO approval is completed
+    // Documentation section & fields: strictly hidden until CEO approval is completed
     frm.toggle_display("custom_section_break_rz7fv", is_ceo_approved);
     frm.toggle_display("extension_appendix", is_ceo_approved);
+    frm.toggle_display("extension_date", is_ceo_approved);
     frm.set_df_property("custom_section_break_rz7fv", "hidden", is_ceo_approved ? 0 : 1);
     frm.set_df_property("extension_appendix", "hidden", is_ceo_approved ? 0 : 1);
+    frm.set_df_property("extension_date", "hidden", is_ceo_approved ? 0 : 1);
 
     if (is_ceo_approved) {
         let user = frappe.session.user;
@@ -522,22 +614,26 @@ function apply_section_visibility(frm) {
 
         let has_doc = !!frm.doc.extension_appendix;
 
-        if (has_doc) {
-            // Once document is uploaded by Contract Manager, show the attached file link and lock actions
+        if (is_finalized && has_doc) {
+            frm.set_df_property("extension_date", "read_only", 1);
             let fld = frm.get_field("extension_appendix");
             if (fld) {
-                fld.disp_status = "Write";
-                if (typeof fld.set_input === "function") {
-                    fld.set_input(frm.doc.extension_appendix);
-                } else if (typeof fld.refresh === "function") {
+                fld.disp_status = "Read";
+                if (typeof fld.refresh === "function") {
                     fld.refresh();
                 }
                 if (fld.$wrapper) {
                     fld.$wrapper.addClass("locked-attachment");
-                    fld.$wrapper.find(".control-input-wrapper, .control-input, .input-area").show();
+                    fld.$wrapper.find(".control-value, .control-input-wrapper, .control-input, .input-area").show();
                     fld.$wrapper.find(".attached-file").show().css("display", "flex");
-                    fld.$wrapper.find(".attached-file-link").show();
-                    fld.$wrapper.find(".btn-attach, [data-action='reload_attachment'], [data-action='clear_attachment'], .attached-file > div:last-child").hide();
+                    fld.$wrapper.find(".attached-file .ellipsis, .attached-file a, .attached-file-link").show();
+                    if (!fld.$wrapper.find(".attached-file a").length) {
+                        let safe_url = frappe.utils.escape_html(frm.doc.extension_appendix);
+                        fld.$wrapper.find(".control-value").html(
+                            `<div class="attached-file flex justify-between align-center"><div class="ellipsis"><a href="${safe_url}" target="_blank">${safe_url}</a></div></div>`
+                        ).show();
+                    }
+                    fld.$wrapper.find(".btn-attach, [data-action='reload_attachment'], [data-action='clear_attachment'], .clear-button").hide();
                 }
             }
             frm.read_only = true;
@@ -547,31 +643,40 @@ function apply_section_visibility(frm) {
             frm.read_only = false;
             frm.set_df_property("extension_appendix", "read_only", 0);
             frm.set_df_property("extension_appendix", "allow_on_submit", 1);
+            frm.set_df_property("extension_date", "read_only", 0);
             let fld = frm.get_field("extension_appendix");
             if (fld) {
                 fld.df.read_only = 0;
                 fld.df.allow_on_submit = 1;
                 fld.disp_status = "Write";
-                if (!fld.df.options || typeof fld.df.options !== "object") {
-                    fld.df.options = {};
+                fld.df.options = Object.assign({}, typeof fld.df.options === "object" ? fld.df.options : {}, {
+                    restrictions: {
+                        allowed_file_types: [".pdf", "application/pdf"]
+                    }
+                });
+                if (!fld._pdf_restricted_bound) {
+                    fld._pdf_restricted_bound = true;
+                    fld.on_attach_click = function() {
+                        this.set_upload_options();
+                        if (!this.upload_options.restrictions) {
+                            this.upload_options.restrictions = {};
+                        }
+                        this.upload_options.restrictions.allowed_file_types = [".pdf", "application/pdf"];
+                        this.file_uploader = new frappe.ui.FileUploader(this.upload_options);
+                    };
                 }
-                fld.df.options.restrictions = {
-                    allowed_file_types: [".pdf", "application/pdf"]
-                };
                 if (typeof fld.refresh === "function") {
                     fld.refresh();
                 }
                 if (fld.$wrapper) {
                     fld.$wrapper.removeClass("locked-attachment");
                     fld.$wrapper.find(".control-value").hide();
-                    fld.$wrapper.find(".control-input-wrapper").show();
-                    fld.$wrapper.find(".control-input").show();
-                    fld.$wrapper.find(".input-area").show();
-                    fld.$wrapper.find(".btn-attach").show();
+                    fld.$wrapper.find(".control-input-wrapper, .control-input, .input-area, .btn-attach").show();
                 }
             }
         } else {
             frm.set_df_property("extension_appendix", "read_only", 1);
+            frm.set_df_property("extension_date", "read_only", 1);
             let fld = frm.get_field("extension_appendix");
             if (fld && fld.$wrapper) {
                 fld.$wrapper.find(".btn-attach, .attached-file-link + .btn, .btn-browse, [data-action='reload_attachment']").hide();
@@ -594,8 +699,8 @@ function render_documentation_top_banner(frm, doctype_type) {
     $(frm.wrapper).find(".contract-info-banner").remove();
 
     let state = frm.doc.workflow_state || frm.doc.status || "Draft";
-    let is_ceo_approved = (state === "Approved" || state === "Terminated") || 
-        (frm.doc.ceo_decision && frm.doc.ceo_decision.includes("Approved"));
+    let is_finalized = (state === "Contract Extended" || state === "Approved" || state === "Terminated" || frm.doc.docstatus === 1);
+    let is_ceo_approved = is_finalized || (state === "CEO Approved");
 
     if (!is_ceo_approved) return;
 
@@ -612,47 +717,98 @@ function render_documentation_top_banner(frm, doctype_type) {
         is_admin;
 
     let has_file = !!frm.doc[attach_field];
+    let has_date = !!frm.doc.extension_date;
+    let is_doc_complete = has_file && has_date;
 
-    let banner_html = has_file ? `
-        <div class="contract-info-banner" style="margin-bottom: 15px; padding: 13px 18px; background: #f0fdf4; border: 1px solid #86efac; border-left: 5px solid #16a34a; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-                <div style="font-weight: 700; font-size: 13px; color: #166534; display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 16px;">&#10003;</span>
-                    <span>${sec_name} &mdash; Stage Completed & Finalized</span>
+    let banner_html = "";
+    if (is_finalized) {
+        banner_html = `
+            <div class="contract-info-banner" style="margin-bottom: 15px; padding: 13px 18px; background: #f0fdf4; border: 1px solid #86efac; border-left: 5px solid #16a34a; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div style="font-weight: 700; font-size: 13px; color: #166534; display: flex; align-items: center; gap: 8px;">
+                        <span style="font-size: 16px;">&#10003;</span>
+                        <span>Contract Extended &mdash; Documentation Finalized</span>
+                    </div>
+                    <span class="badge" style="background: #16a34a; color: #fff; font-size: 11px; padding: 4px 10px; border-radius: 12px; font-weight: 600;">
+                        Contract Extended
+                    </span>
                 </div>
-                <span class="badge" style="background: #16a34a; color: #fff; font-size: 11px; padding: 4px 10px; border-radius: 12px; font-weight: 600;">
-                    Finalized
-                </span>
-            </div>
-            <div style="font-size: 12px; color: #1e293b; margin-top: 5px;">
-                The <b>${doc_title}</b> has been successfully uploaded by the Contract Manager. This document is finalized and locked from any further changes.
-            </div>
-        </div>
-    ` : `
-        <div class="contract-info-banner" style="margin-bottom: 15px; padding: 13px 18px; background: ${is_cm ? '#eff6ff' : '#f8fafc'}; border: 1px solid ${is_cm ? '#bfdbfe' : '#e2e8f0'}; border-left: 5px solid ${is_cm ? '#2563eb' : '#94a3b8'}; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-                <div style="font-weight: 700; font-size: 13px; color: ${is_cm ? '#1e40af' : '#475569'}; display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 15px;">&#9203;</span>
-                    <span>Pending Extension Agreement Upload</span>
+                <div style="font-size: 12px; color: #1e293b; margin-top: 5px;">
+                    ${has_file
+                        ? `The <b>${doc_title}</b> has been uploaded by the Contract Manager and the parent Consultant Contract has been extended.`
+                        : `This parent Consultant Contract has been extended.`}
                 </div>
-                <span class="badge" style="background: ${is_cm ? '#2563eb' : '#94a3b8'}; color: #fff; font-size: 11px; padding: 4px 10px; border-radius: 12px; font-weight: 600;">
-                    ${is_cm ? "Action Required" : "Awaiting Contract Manager"}
-                </span>
             </div>
-            <div style="font-size: 12px; color: #1e293b; margin-top: 5px; line-height: 1.5;">
-                ${is_cm ? `CEO approval completed. <b>Contract Manager:</b> Please upload the signed PDF document below in <b>${sec_name}</b> section to complete this stage.` : `CEO approval completed. Awaiting Contract Manager to upload the extension agreement in <b>${sec_name}</b> section.`}
-            </div>
-            ${is_cm ? `
-                <div style="margin-top: 10px;">
-                    <button type="button" class="btn btn-primary btn-xs" onclick="cur_frm.get_field('${attach_field}')?.$input?.click();" style="font-weight: 600; padding: 4px 12px; font-size: 11px; border-radius: 4px;">
-                        &#128206; Attach Document Now
-                    </button>
+        `;
+    } else if (is_doc_complete) {
+        banner_html = `
+            <div class="contract-info-banner" style="margin-bottom: 15px; padding: 13px 18px; background: #eff6ff; border: 1px solid #93c5fd; border-left: 5px solid #2563eb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div style="font-weight: 700; font-size: 13px; color: #1e40af; display: flex; align-items: center; gap: 8px;">
+                        <span style="font-size: 15px;">&#128196;</span>
+                        <span>Signed Document & Date Entered &mdash; Ready to Extend Contract</span>
+                    </div>
+                    <span class="badge" style="background: #2563eb; color: #fff; font-size: 11px; padding: 4px 10px; border-radius: 12px; font-weight: 600;">
+                        ${is_cm ? "Ready to Finalize" : "Awaiting Contract Manager"}
+                    </span>
                 </div>
-            ` : ''}
-        </div>
-    `;
+                <div style="font-size: 12px; color: #1e293b; margin-top: 5px; line-height: 1.5;">
+                    ${is_cm ? `Signed PDF and extension date provided. Click <b>Actions &rarr; Extend Contract</b> to finalize and extend the parent Consultant Contract.` : `Signed PDF and extension date provided. Awaiting Contract Manager to finalize the contract extension.`}
+                </div>
+                ${is_cm ? `
+                    <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button type="button" class="btn btn-default btn-xs btn-cce-download-preview-pdf" style="font-weight: 600; padding: 4px 12px; font-size: 11px; border-radius: 4px; display: inline-flex; align-items: center; gap: 5px;">
+                            <span>&#128196;</span> Download Preview Form (PDF)
+                        </button>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    } else {
+        banner_html = `
+            <div class="contract-info-banner" style="margin-bottom: 15px; padding: 13px 18px; background: ${is_cm ? '#eff6ff' : '#f8fafc'}; border: 1px solid ${is_cm ? '#bfdbfe' : '#e2e8f0'}; border-left: 5px solid ${is_cm ? '#2563eb' : '#94a3b8'}; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div style="font-weight: 700; font-size: 13px; color: ${is_cm ? '#1e40af' : '#475569'}; display: flex; align-items: center; gap: 8px;">
+                        <span style="font-size: 15px;">&#9203;</span>
+                        <span>Pending Extension Agreement & Documentation Date</span>
+                    </div>
+                    <span class="badge" style="background: ${is_cm ? '#2563eb' : '#94a3b8'}; color: #fff; font-size: 11px; padding: 4px 10px; border-radius: 12px; font-weight: 600;">
+                        ${is_cm ? "Action Required" : "Awaiting Contract Manager"}
+                    </span>
+                </div>
+                <div style="font-size: 12px; color: #1e293b; margin-top: 5px; line-height: 1.5;">
+                    ${is_cm ? `CEO approval completed. <b>Contract Manager:</b> Both upload the signed PDF and select the <b>Extension / Documentation Date</b> in <b>${sec_name}</b> below, then click <b>Actions &rarr; Extend Contract</b>.` : `CEO approval completed. Awaiting Contract Manager to upload the extension agreement and select the documentation date in <b>${sec_name}</b> section.`}
+                </div>
+                ${is_cm ? `
+                    <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button type="button" class="btn btn-default btn-xs btn-cce-download-preview-pdf" style="font-weight: 600; padding: 4px 12px; font-size: 11px; border-radius: 4px; display: inline-flex; align-items: center; gap: 5px;">
+                            <span>&#128196;</span> Download Preview Form (PDF)
+                        </button>
+                        ${!has_file ? `<button type="button" class="btn btn-primary btn-xs btn-cce-attach-doc" style="font-weight: 600; padding: 4px 12px; font-size: 11px; border-radius: 4px;">&#128206; Attach Document Now</button>` : ''}
+                    </div>
+                ` : ''}
+            </div>
+        `;
+    }
 
     let $banner = $(banner_html);
+    if (is_cm && !is_finalized) {
+        $banner.find(".btn-cce-download-preview-pdf").on("click", function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            download_cce_preview_pdf(frm);
+        });
+        $banner.find(".btn-cce-attach-doc").on("click", function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            let fld = frm.get_field(attach_field);
+            if (fld && typeof fld.on_attach_click === "function") {
+                fld.on_attach_click();
+            } else if (fld && fld.$wrapper) {
+                fld.$wrapper.find(".btn-attach").first().click();
+            }
+        });
+    }
     let $progress = $(frm.wrapper).find(".contract-progress-container");
     if ($progress.length) {
         $banner.insertAfter($progress);
@@ -819,14 +975,12 @@ function inject_extension_styles() {
         .locked-attachment .btn-attach,
         .locked-attachment [data-action="reload_attachment"],
         .locked-attachment [data-action="clear_attachment"],
-        .locked-attachment .attached-file > div:last-child,
         .locked-attachment .attached-file-link + .btn,
         .locked-attachment .clear-button,
         .locked-attachment .btn-browse,
         [data-fieldname="extension_appendix"].locked-attachment .btn-attach,
         [data-fieldname="extension_appendix"].locked-attachment [data-action="reload_attachment"],
         [data-fieldname="extension_appendix"].locked-attachment [data-action="clear_attachment"],
-        [data-fieldname="extension_appendix"].locked-attachment .attached-file > div:last-child,
         [data-fieldname="extension_appendix"].locked-attachment .attached-file-link + .btn,
         [data-fieldname="extension_appendix"].locked-attachment .clear-button {
             display: none !important;
@@ -838,6 +992,8 @@ function inject_extension_styles() {
             border: 1px solid #e2e8f0 !important;
             border-radius: 6px !important;
         }
+        .locked-attachment .attached-file .ellipsis,
+        .locked-attachment .attached-file a,
         .locked-attachment .attached-file-link {
             display: inline-block !important;
             font-weight: 600 !important;
@@ -900,13 +1056,17 @@ function render_extension_progress_tracker(frm) {
             { id: "Pending Team Lead Approval", label: "Team Lead" },
             { id: "Pending HR Review", label: "HR Review" },
             { id: "Pending CEO Approval", label: "CEO" },
-            { id: "Approved", label: "Documentation" }
+            { id: "Contract Extended", label: "Documentation" }
         ];
 
         let current_state = frm.doc.workflow_state || frm.doc.status || "Draft";
         let is_rejected = current_state.includes("Reject") || (frm.doc.status === "Rejected");
         let is_revision = (current_state === "Returned for Revision") || (frm.doc.status === "Returned for Revision");
         let has_doc_uploaded = !!frm.doc.extension_appendix;
+        let has_doc_date = !!frm.doc.extension_date;
+        let is_doc_ready = has_doc_uploaded && has_doc_date;
+        let is_finalized_state = (current_state === "Contract Extended" || current_state === "Approved");
+        let is_doc_stage = is_finalized_state || (current_state === "CEO Approved");
 
         let rejected_stage = get_extension_rejection_stage(frm);
         if (rejected_stage) is_rejected = true;
@@ -915,7 +1075,7 @@ function render_extension_progress_tracker(frm) {
         if (revision_stage && !is_rejected) is_revision = true;
 
         let active_index = 0;
-        if (current_state === "Approved") {
+        if (is_doc_stage) {
             active_index = steps.length - 1;
         } else if (rejected_stage) {
             active_index = steps.findIndex(s => s.id === rejected_stage.name);
@@ -929,8 +1089,10 @@ function render_extension_progress_tracker(frm) {
         }
 
         let percent = 0;
-        if (current_state === "Approved") {
-            percent = has_doc_uploaded ? 100 : 85;
+        if (is_finalized_state) {
+            percent = 100;
+        } else if (current_state === "CEO Approved") {
+            percent = is_doc_ready ? 95 : 85;
         } else {
             percent = Math.round((active_index / (steps.length - 1)) * 100);
         }
@@ -944,22 +1106,21 @@ function render_extension_progress_tracker(frm) {
         } else if (is_revision) {
             status_bg = "#d97706";
             bar_color = "#d97706";
-        } else if (current_state === "Approved") {
-            if (has_doc_uploaded) {
-                status_bg = "#16a34a";
-                bar_color = "#16a34a";
-                status_label = "Documentation Uploaded &mdash; Completed (100%)";
-            } else {
-                status_bg = "#2563eb";
-                bar_color = "#2563eb";
-                status_label = "CEO Approved &mdash; Awaiting Documentation (85%)";
-            }
+        } else if (is_finalized_state) {
+            status_bg = "#16a34a";
+            bar_color = "#16a34a";
+            status_label = "Contract Extended (100%)";
+        } else if (current_state === "CEO Approved") {
+            status_bg = "#2563eb";
+            bar_color = "#2563eb";
+            status_label = is_doc_ready
+                ? "Document & Date Entered &mdash; Ready to Extend (95%)"
+                : "CEO Approved &mdash; Awaiting Document & Date (85%)";
         }
 
         let nodes_html = steps.map((s, idx) => {
-            let is_approved_state = (current_state === "Approved");
-            let is_completed = (idx < active_index) || (is_approved_state && idx === active_index && has_doc_uploaded);
-            let is_active = (idx === active_index) && !(is_approved_state && has_doc_uploaded);
+            let is_completed = (idx < active_index) || (is_finalized_state && idx === active_index);
+            let is_active = (idx === active_index) && !is_finalized_state;
 
             let circle_bg = "#f1f5f9";
             let circle_border = "#cbd5e1";
@@ -977,8 +1138,8 @@ function render_extension_progress_tracker(frm) {
                 circle_content = "&#10003;";
                 label_color = "#15803d";
                 label_weight = "600";
-                if (s.id === "Approved") {
-                    extra_hint = `<div style="font-size: 10px; color: #16a34a; font-weight: 600; margin-top: 2px;">(Completed)</div>`;
+                if (s.id === "Contract Extended") {
+                    extra_hint = `<div style="font-size: 10px; color: #16a34a; font-weight: 600; margin-top: 2px;">(Contract Extended)</div>`;
                 }
             } else if (is_active) {
                 if (is_rejected) {
@@ -996,7 +1157,7 @@ function render_extension_progress_tracker(frm) {
                     label_color = "#d97706";
                     label_weight = "700";
                     pulse_style = "box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.25);";
-                } else if (is_approved_state && !has_doc_uploaded) {
+                } else if (current_state === "CEO Approved") {
                     circle_bg = "#eff6ff";
                     circle_border = "#2563eb";
                     circle_color = "#1d4ed8";
@@ -1004,7 +1165,7 @@ function render_extension_progress_tracker(frm) {
                     label_color = "#1d4ed8";
                     label_weight = "700";
                     pulse_style = "box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.25);";
-                    extra_hint = `<div style="font-size: 10px; color: #2563eb; font-weight: 600; margin-top: 2px;">(Contract Manager)</div>`;
+                    extra_hint = `<div style="font-size: 10px; color: #2563eb; font-weight: 600; margin-top: 2px;">(${is_doc_ready ? "Click Extend Contract" : "Contract Manager"})</div>`;
                 } else {
                     circle_bg = "#16a34a";
                     circle_border = "#15803d";
@@ -1401,9 +1562,97 @@ function enforce_extension_stage_actions(frm) {
         return;
     }
 
-    // Completed or rejected states -> Hide Actions
-    if (state === "Approved" || state === "Terminated" || state === "Rejected") {
+    if (state === "CEO Approved") {
+        let is_owner = (user === frm.doc.owner);
+        let has_cm_role = frappe.user_roles && frappe.user_roles.includes("Contract Manager");
+        let is_cm = is_owner || has_cm_role || is_admin;
+
+        if (is_cm && frm.page) {
+            if (frm.page.actions) {
+                frm.page.actions.find("a, span").filter(function() {
+                    return $(this).text().trim() === __("Download Preview Form (PDF)");
+                }).closest("li").remove();
+            }
+            frm.page.add_action_item(__("Download Preview Form (PDF)"), function() {
+                download_cce_preview_pdf(frm);
+            });
+            show_actions();
+        } else {
+            hide_actions();
+        }
+        return;
+    }
+
+    if (state === "Contract Extended" || state === "Approved") {
+        if (frm.page) {
+            frm.page.clear_secondary_action();
+            if (frm.page.btn_secondary) frm.page.btn_secondary.addClass("hide").hide();
+        }
+        let is_owner = (user === frm.doc.owner);
+        let has_cm_role = frappe.user_roles && frappe.user_roles.includes("Contract Manager");
+        let is_cm = is_owner || has_cm_role || is_admin;
+
+        if (is_cm && frm.page) {
+            frm.page.clear_actions_menu();
+            frm.page.add_action_item(__("Download Preview Form (PDF)"), function() {
+                download_cce_preview_pdf(frm);
+            });
+            show_actions();
+        } else {
+            hide_actions();
+        }
+        return;
+    }
+
+    if (state === "Terminated" || state === "Rejected") {
         hide_actions();
         return;
     }
+}
+
+function download_cce_preview_pdf(frm) {
+    if (!frm || !frm.doc || frm.is_new()) {
+        frappe.msgprint(__("Please save the extension first to download the preview PDF."));
+        return;
+    }
+
+    let template_format = frm.doc.contract_template || "Standard";
+    let url = `/api/method/frappe.utils.print_format.download_pdf?doctype=Consultant+Contract+Extension&name=${encodeURIComponent(frm.doc.name)}&format=${encodeURIComponent(template_format)}&no_letterhead=0`;
+
+    frappe.show_alert({
+        message: __(`Downloading Extension Letter PDF (${frappe.utils.escape_html(template_format)})...`),
+        indicator: "blue"
+    }, 4);
+
+    fetch(url, {
+        headers: {
+            "X-Frappe-CSRF-Token": frappe.csrf_token || ""
+        }
+    })
+    .then(response => {
+        if (!response.ok) {
+            throw new Error(`Server returned status ${response.status}`);
+        }
+        return response.blob();
+    })
+    .then(blob => {
+        let clean_name = (frm.doc.name || "Extension").replace(/[/\\?%*:|"<>]/g, "_");
+        let filename = `${clean_name}_${template_format}.pdf`;
+        let blobUrl = window.URL.createObjectURL(blob);
+        let link = document.createElement("a");
+        link.href = blobUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => window.URL.revokeObjectURL(blobUrl), 2000);
+        frappe.show_alert({
+            message: __(`Downloaded ${filename} successfully.`),
+            indicator: "green"
+        }, 3);
+    })
+    .catch(err => {
+        console.warn("Direct blob download failed, falling back to window.open:", err);
+        window.open(url, "_blank");
+    });
 }

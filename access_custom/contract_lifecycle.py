@@ -640,7 +640,7 @@ CONSULTANT_CONTRACT_LIFECYCLE_DOCTYPES = [
 
 CONSULTANT_CONTRACT_FINAL_STATES = {
     "Consultant Contract Amendment": ["Approved", "Executed", "Rejected"],
-    "Consultant Contract Extension": ["Approved", "Rejected"],
+    "Consultant Contract Extension": ["Contract Extended", "Approved", "Rejected"],
     "Consultant Contract Termination": ["Terminated", "Rejected"]
 }
 
@@ -1410,6 +1410,10 @@ def custom_get_transitions(doc, workflow=None, raise_exception=False):
     transitions = orig_get_transitions(doc_obj, workflow=workflow, raise_exception=raise_exception)
 
     doctype = doc_obj.doctype
+    if doctype == "Opportunity":
+        from access_custom.overrides.opportunity import get_opportunity_transitions
+        return get_opportunity_transitions(doc_obj, transitions)
+
     if doctype == "Appraisal":
         user = frappe.session.user
         if user == "Administrator":
@@ -1552,6 +1556,10 @@ def custom_apply_workflow(doc, action):
         captured_rejection_reason = str(doc_obj.get("custom_rejection_reason")).strip()
 
     doctype = doc_obj.doctype
+    if doctype == "Opportunity":
+        from access_custom.overrides.opportunity import apply_opportunity_workflow
+        return apply_opportunity_workflow(doc, doc_obj, action, orig_apply_workflow)
+
     if doctype == "Appraisal":
         user = frappe.session.user
         if user != "Administrator":

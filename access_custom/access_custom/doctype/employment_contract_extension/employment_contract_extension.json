@@ -1,0 +1,392 @@
+{
+ "actions": [],
+ "allow_rename": 1,
+ "autoname": "naming_series:",
+ "creation": "2026-12-04 16:55:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "contract",
+  "employee_name",
+  "organization",
+  "project_name",
+  "contract_template",
+  "column_break_1",
+  "extension_version",
+  "status",
+  "extension_date",
+  "current_end_date",
+  "extension_months",
+  "extension_start_date",
+  "revised_end_date",
+  "sec_commercials",
+  "current_fee",
+  "revised_fee",
+  "column_break_2",
+  "total_extension_value",
+  "sec_details",
+  "extension_reason",
+  "revised_scope",
+  "amended_from",
+  "workflow_state",
+  "sec_approvals",
+  "team_lead_approver",
+  "team_lead_decision",
+  "team_lead_remarks",
+  "col_break_appr_1",
+  "hr_approver",
+  "hr_decision",
+  "hr_remarks",
+  "col_break_appr_2",
+  "ceo_approver",
+  "ceo_decision",
+  "ceo_remarks",
+  "sec_documentation",
+  "extension_appendix",
+  "documentation_date"
+ ],
+ "fields": [
+  {
+   "default": "ECE-.YYYY.-.#####.",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "label": "Series",
+   "options": "ECE-.YYYY.-.#####.\nECE-.#####.\n.#####."
+  },
+  {
+   "fieldname": "contract",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Original Employment Contract",
+   "options": "Employment Contract",
+   "reqd": 1
+  },
+  {
+   "fetch_from": "contract.employee_name",
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Employee Name",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "contract.organization",
+   "fieldname": "organization",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Organization",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "contract.project_name",
+   "fieldname": "project_name",
+   "fieldtype": "Link",
+   "label": "Project",
+   "options": "Project",
+   "read_only": 1
+  },
+  {
+   "fieldname": "contract_template",
+   "fieldtype": "Link",
+   "label": "Extension Contract Template",
+   "options": "Contract Template"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "v2.0",
+   "fieldname": "extension_version",
+   "fieldtype": "Data",
+   "label": "Extension Version",
+   "read_only": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "hidden": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nPending Team Lead Approval\nPending HR Review\nPending CEO Approval\nCEO Approved\nContract Extended\nApproved\nRejected\nReturned for Revision"
+  },
+  {
+   "default": "Today",
+   "fieldname": "extension_date",
+   "fieldtype": "Date",
+   "label": "Extension Letter Date"
+  },
+  {
+   "fetch_from": "contract.proposed_end_date",
+   "fieldname": "current_end_date",
+   "fieldtype": "Date",
+   "label": "Current End Date",
+   "read_only": 1
+  },
+  {
+   "fieldname": "extension_months",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Extension Period (Months)",
+   "reqd": 1
+  },
+  {
+   "fieldname": "extension_start_date",
+   "fieldtype": "Date",
+   "label": "Extension Effective Date"
+  },
+  {
+   "fieldname": "revised_end_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Revised End Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "sec_commercials",
+   "fieldtype": "Section Break",
+   "label": "Commercial Revisions"
+  },
+  {
+   "fetch_from": "contract.compensation_amount",
+   "fieldname": "current_fee",
+   "fieldtype": "Currency",
+   "label": "Current Monthly Gross (INR)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "revised_fee",
+   "fieldtype": "Currency",
+   "label": "Revised Monthly Gross (INR)"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_extension_value",
+   "fieldtype": "Currency",
+   "label": "Total Extension Value",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_details",
+   "fieldtype": "Section Break",
+   "label": "Extension Justification & Scope"
+  },
+  {
+   "fieldname": "extension_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason for Extension",
+   "reqd": 1
+  },
+  {
+   "fieldname": "revised_scope",
+   "fieldtype": "Text",
+   "label": "Revised Scope / Responsibilities"
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "Employment Contract Extension",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "workflow_state",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Workflow State",
+   "options": "Workflow State"
+  },
+  {
+   "fieldname": "sec_approvals",
+   "fieldtype": "Section Break",
+   "label": "Approver Details & Stage Decisions"
+  },
+  {
+   "fetch_from": "contract.team_lead_approver",
+   "fieldname": "team_lead_approver",
+   "fieldtype": "Link",
+   "label": "Team Lead Approver",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "team_lead_decision",
+   "fieldtype": "Data",
+   "label": "Team Lead Decision",
+   "read_only": 1
+  },
+  {
+   "fieldname": "team_lead_remarks",
+   "fieldtype": "Small Text",
+   "label": "Team Lead Remarks"
+  },
+  {
+   "fieldname": "col_break_appr_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "contract.hr_approver",
+   "fieldname": "hr_approver",
+   "fieldtype": "Link",
+   "label": "HR Approver",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hr_decision",
+   "fieldtype": "Data",
+   "label": "HR Decision",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hr_remarks",
+   "fieldtype": "Small Text",
+   "label": "HR Remarks"
+  },
+  {
+   "fieldname": "col_break_appr_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fetch_from": "contract.ceo_approver",
+   "fieldname": "ceo_approver",
+   "fieldtype": "Link",
+   "label": "CEO Approver",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ceo_decision",
+   "fieldtype": "Data",
+   "label": "CEO Decision",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ceo_remarks",
+   "fieldtype": "Small Text",
+   "label": "CEO Remarks"
+  },
+  {
+   "fieldname": "sec_documentation",
+   "fieldtype": "Section Break",
+   "label": "Documentation"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "extension_appendix",
+   "fieldtype": "Attach",
+   "label": "Extension Agreement / Appendix (PDF)"
+  },
+  {
+   "fieldname": "documentation_date",
+   "fieldtype": "Date",
+   "label": "Extension / Documentation Date"
+  }
+ ],
+ "is_submittable": 1,
+ "links": [],
+ "modified": "2026-12-04 16:55:00.000000",
+ "modified_by": "Administrator",
+ "module": "Access Custom",
+ "name": "Employment Contract Extension",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Employee",
+   "share": 1,
+   "submit": 0,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Contract Manager",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 0,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "CEO Approver",
+   "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 0,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Team Lead",
+   "share": 1,
+   "submit": 0,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "employee_name",
+ "track_changes": 1
+}

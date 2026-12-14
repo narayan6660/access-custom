@@ -24,6 +24,10 @@ frappe.ui.form.on("Employment Contract", {
             frappe.validated = false;
             return false;
         }
+        if (!validate_salary_breakup_limits(frm, true)) {
+            frappe.validated = false;
+            return false;
+        }
     },
 
     employee_cv(frm) {
@@ -44,6 +48,7 @@ frappe.ui.form.on("Employment Contract", {
         inject_employment_contract_styles();
         apply_section_visibility(frm);
         setup_leadership_queries(frm);
+        setup_pdf_upload_restrictions(frm);
 
         if (frm.is_new() && (!frm.doc.request_id || frm.doc.request_id.startsWith("EC-") || frm.doc.request_id.includes("/"))) {
             frappe.db.get_value("Employee", { "user_id": frappe.session.user }, ["name", "employee_name"]).then(r => {
@@ -63,17 +68,19 @@ frappe.ui.form.on("Employment Contract", {
 
         setup_leadership_queries(frm);
         setup_status_indicator(frm);
+        setup_pdf_upload_restrictions(frm);
         render_contract_progress_tracker(frm);
         render_contract_banners(frm);
         setup_auto_expand_textareas(frm);
         apply_contract_approver_field_locking(frm);
         align_contract_approver_rows(frm);
         apply_section_visibility(frm);
-        toggle_engagement_type_fields(frm);
+        toggle_engagement_type_fields(frm, true);
         calculate_and_render_salary_breakup(frm);
         setup_workflow_action_buttons(frm);
 
         setTimeout(() => {
+            setup_pdf_upload_restrictions(frm);
             render_contract_progress_tracker(frm);
             render_contract_banners(frm);
             setup_workflow_action_buttons(frm);
@@ -81,6 +88,7 @@ frappe.ui.form.on("Employment Contract", {
             align_contract_approver_rows(frm);
         }, 80);
         setTimeout(() => {
+            setup_pdf_upload_restrictions(frm);
             render_contract_progress_tracker(frm);
             render_contract_banners(frm);
             setup_workflow_action_buttons(frm);
@@ -102,7 +110,20 @@ frappe.ui.form.on("Employment Contract", {
     },
 
     engagement_type(frm) {
-        toggle_engagement_type_fields(frm);
+        toggle_engagement_type_fields(frm, false);
+        let comp = frm.doc.requesting_organization || frm.doc.organization;
+        if (comp) {
+            frappe.call({
+                method: "access_custom.access_custom.doctype.employment_contract.employment_contract.check_company_has_contract_template",
+                args: { company: comp, engagement_type: frm.doc.engagement_type },
+                callback: function(r) {
+                    let res = r.message || {};
+                    if (res.template_name) {
+                        frm.set_value("contract_template", res.template_name);
+                    }
+                }
+            });
+        }
     },
 
     proposed_start_date(frm) {
@@ -159,7 +180,7 @@ frappe.ui.form.on("Employment Contract", {
             frm.set_value("organization", comp);
             frappe.call({
                 method: "access_custom.access_custom.doctype.employment_contract.employment_contract.check_company_has_contract_template",
-                args: { company: comp },
+                args: { company: comp, engagement_type: frm.doc.engagement_type },
                 callback: function(r) {
                     let res = r.message || {};
                     if (!res.has_template) {
@@ -665,7 +686,7 @@ function apply_contract_approver_field_locking(frm) {
             }
         });
 
-        if (state === "Draft" || state === "Returned for Revision" || state.includes("Returned for Revision")) {
+        if (state === "Draft" || state === "Returned for Revision" || state.includes("Returned for Revision") || state === "Rejected") {
             let is_creator_or_cm = (user === frm.doc.owner) ||
                 (frappe.user_roles && (frappe.user_roles.includes("Contract Manager") || frappe.user_roles.includes("System Manager") || frappe.user_roles.includes("Administrator"))) ||
                 is_admin;
@@ -674,7 +695,7 @@ function apply_contract_approver_field_locking(frm) {
             }
         } else {
             let is_in_approval = ["Pending Team Lead Approval", "Pending HR Review", "Pending CEO Approval", "Pending Final HR Review"].includes(state);
-            if (is_in_approval || state === "CEO Approved" || state === "Rejected") {
+            if (is_in_approval || state === "CEO Approved") {
                 const editable_in_approval = ["team_lead_remarks", "hr_remarks", "ceo_remarks", "final_hr_remarks"];
                 (frm.fields || []).forEach(f => {
                     if (f && f.df && f.df.fieldname && !editable_in_approval.includes(f.df.fieldname)) {
@@ -683,6 +704,7 @@ function apply_contract_approver_field_locking(frm) {
                 });
             } else if (state === "Approved for Issuance" || state === "Contract Issued" || state === "Awaiting Employee Signature" || state === "Signed by Employee") {
                 let is_cm = check_is_contract_manager(frm);
+                let is_cm_or_admin = is_admin || is_cm;
                 const section_g_fields = [
                     "employee_signed_contract", "employee_signed_date", "employee_received_date",
                     "final_executed_contract", "countersigned_date", "sent_to_employee_date"
@@ -690,32 +712,12 @@ function apply_contract_approver_field_locking(frm) {
                 (frm.fields || []).forEach(f => {
                     if (f && f.df && f.df.fieldname) {
                         if (section_g_fields.includes(f.df.fieldname)) {
-                            frm.set_df_property(f.df.fieldname, "read_only", is_cm ? 0 : 1);
+                            frm.set_df_property(f.df.fieldname, "read_only", is_cm_or_admin ? 0 : 1);
                         } else {
                             frm.set_df_property(f.df.fieldname, "read_only", 1);
                         }
                     }
                 });
-
-                if (is_cm) {
-                    section_g_fields.forEach(fn => {
-                        frm.set_df_property(fn, "read_only", 0);
-                    });
-                    setTimeout(() => {
-                        let $sec_g = $(".form-section[data-fieldname='section_g']");
-                        $sec_g.find(".attached-file, .btn-attach, .btn-clear, .btn-reload, .file-input, .input-group-btn, .btn-browse").show();
-                        $sec_g.find("input, select, textarea, button").prop("disabled", false);
-                    }, 50);
-                } else {
-                    section_g_fields.forEach(fn => {
-                        frm.set_df_property(fn, "read_only", 1);
-                    });
-                    setTimeout(() => {
-                        let $sec_g = $(".form-section[data-fieldname='section_g']");
-                        $sec_g.find(".attached-file, .btn-attach, .btn-clear, .btn-reload, .file-input, .input-group-btn, .btn-browse").hide();
-                        $sec_g.find("input, select, textarea, button").not(".btn-default:contains('Comments')").prop("disabled", true);
-                    }, 50);
-                }
             } else if (state === "Active") {
                 frm.set_read_only();
             }
@@ -779,13 +781,17 @@ function apply_section_visibility(frm) {
 // ==============================================================================
 // 5. Engagement Type & Tenure Logic
 // ==============================================================================
-function toggle_engagement_type_fields(frm) {
+function toggle_engagement_type_fields(frm, from_refresh = false) {
     let is_open = (frm.doc.engagement_type === "Open-ended");
 
     frm.set_df_property("proposed_end_date", "reqd", is_open ? 0 : 1);
     frm.set_df_property("proposed_end_date", "hidden", is_open ? 1 : 0);
     frm.set_df_property("initial_tenure_value", "hidden", is_open ? 1 : 0);
     frm.set_df_property("tenure_unit", "hidden", is_open ? 1 : 0);
+
+    if (from_refresh) {
+        return;
+    }
 
     if (is_open) {
         if (frm.doc.contract_tenure !== "Ongoing / Permanent") {
@@ -801,7 +807,9 @@ function toggle_engagement_type_fields(frm) {
 
 function calculate_contract_tenure(frm) {
     if (frm.doc.engagement_type === "Open-ended") {
-        frm.set_value("contract_tenure", "Ongoing / Permanent");
+        if (frm.doc.contract_tenure !== "Ongoing / Permanent") {
+            frm.set_value("contract_tenure", "Ongoing / Permanent");
+        }
         return;
     }
 
@@ -812,16 +820,35 @@ function calculate_contract_tenure(frm) {
         let s = frappe.datetime.str_to_obj(start);
         let e = frappe.datetime.str_to_obj(end);
         if (e >= s) {
-            let diffDays = frappe.datetime.get_day_diff(end, start) + 1;
-            let months = Math.floor(diffDays / 30);
-            let remDays = diffDays % 30;
+            let years = e.getFullYear() - s.getFullYear();
+            let months = e.getMonth() - s.getMonth();
+            let days = e.getDate() - s.getDate();
 
-            let tenure_str = "";
-            if (months > 0) tenure_str += `${months} Month${months > 1 ? "s" : ""}`;
-            if (remDays > 0) tenure_str += (tenure_str ? ", " : "") + `${remDays} Day${remDays > 1 ? "s" : ""}`;
+            if (days < 0) {
+                months -= 1;
+                let prevMonthDays = new Date(e.getFullYear(), e.getMonth(), 0).getDate();
+                days += prevMonthDays;
+            }
+            if (months < 0) {
+                years -= 1;
+                months += 12;
+            }
 
-            frm.set_value("contract_tenure", tenure_str || `${diffDays} Days`);
-            frm.set_value("initial_tenure_value", months || 1);
+            let parts = [];
+            if (years > 0) parts.push(`${years} Year${years > 1 ? "s" : ""}`);
+            if (months > 0) parts.push(`${months} Month${months > 1 ? "s" : ""}`);
+            if (days > 0) parts.push(`${days} Day${days > 1 ? "s" : ""}`);
+
+            let next_tenure = parts.length ? parts.join(", ") : "0 Days";
+            let total_months = (years * 12) + months + (days >= 28 ? 1 : (days > 0 ? days / 30.0 : 0));
+            let next_init_val = Math.max(1, Math.round(total_months));
+
+            if (frm.doc.contract_tenure !== next_tenure) {
+                frm.set_value("contract_tenure", next_tenure);
+            }
+            if (frm.doc.initial_tenure_value !== next_init_val) {
+                frm.set_value("initial_tenure_value", next_init_val);
+            }
         }
     }
 }
@@ -928,7 +955,12 @@ function calculate_and_render_salary_breakup(frm, reset_all = false, source = ""
     // 4. Other Allowance: balancing amount
     // D8 = D4 - (D5 + D6 + D7)
     // E8 = E4 - (E5 + E6 + E7)
-    let d8 = d4 - (d5 + d6 + d7);
+    let allocated = d5 + d6 + d7;
+    let over_allocated = d4 > 0 && allocated > (d4 + 0.01);
+    let excess_monthly = over_allocated ? Math.round(allocated - d4) : 0;
+    let allocated_pct = d4 > 0 ? flt(((allocated / d4) * 100).toFixed(2)) : 0;
+
+    let d8 = d4 - allocated;
     let e8 = e4 - (e5 + e6 + e7);
     if (d8 < 0) d8 = 0;
     if (e8 < 0) e8 = 0;
@@ -975,20 +1007,84 @@ function calculate_and_render_salary_breakup(frm, reset_all = false, source = ""
         "other_allowance_monthly", "other_allowance_annual"
     ]);
 
-    render_salary_html_table(frm, display_gross, display_annual, b_pct, basic_mon, basic_ann, h_pct, hra_mon, hra_ann, l_pct, lta_mon, lta_ann, other_mon, other_ann);
+    render_salary_html_table(
+        frm, display_gross, display_annual,
+        b_pct, basic_mon, basic_ann,
+        h_pct, hra_mon, hra_ann,
+        l_pct, lta_mon, lta_ann,
+        other_mon, other_ann,
+        over_allocated, allocated, allocated_pct, excess_monthly
+    );
+
+    if (over_allocated && source) {
+        frappe.show_alert({
+            message: __("Basic + HRA + LTA ({0}%) exceeds Total Monthly Gross by {1}. Adjust percentages to <= 100%.", [allocated_pct, format_currency(excess_monthly, frm.doc.currency || "INR")]),
+            indicator: "red"
+        }, 6);
+    }
 }
 
-function render_salary_html_table(frm, gross, annual_ctc, b_pct, basic, basic_ann, h_pct, hra, hra_ann, l_pct, lta, lta_ann, other, other_ann) {
+function validate_salary_breakup_limits(frm, show_modal) {
+    let gross = flt(frm.doc.compensation_amount);
+    let annual = flt(frm.doc.annual_ctc);
+    let d4 = annual > 0 && (gross <= 0 || Math.abs(annual - (gross * 12.0)) <= 12.0) ? (annual / 12.0) : gross;
+    if (d4 <= 0) return true;
+
+    let b_pct = flt(frm.doc.basic_percent);
+    let h_pct = flt(frm.doc.hra_percent);
+    let l_pct = flt(frm.doc.lta_percent);
+    if (b_pct < 0 || h_pct < 0 || l_pct < 0) {
+        if (show_modal) {
+            frappe.msgprint({
+                title: __("Invalid Percentage"),
+                indicator: "red",
+                message: __("Salary component percentages cannot be negative.")
+            });
+        }
+        return false;
+    }
+
+    let d5 = flt(frm.doc.basic_monthly);
+    let d6 = flt(frm.doc.hra_monthly);
+    let d7 = flt(frm.doc.lta_monthly);
+    let allocated = d5 + d6 + d7;
+    if (allocated > d4 + 0.01) {
+        let cur = frm.doc.currency || "INR";
+        let eff_pct = flt(((allocated / d4) * 100).toFixed(2));
+        if (show_modal) {
+            frappe.msgprint({
+                title: __("Salary Breakup Exceeds Gross"),
+                indicator: "red",
+                message: __(
+                    "Total of Basic + HRA + LTA (<b>{0}</b> / <b>{1}%</b>) exceeds Total Monthly Gross (<b>{2}</b>). " +
+                    "Please reduce the percentages or component amounts so the total does not exceed 100%.",
+                    [format_currency(allocated, cur), eff_pct, format_currency(d4, cur)]
+                )
+            });
+        }
+        return false;
+    }
+    return true;
+}
+
+function render_salary_html_table(frm, gross, annual_ctc, b_pct, basic, basic_ann, h_pct, hra, hra_ann, l_pct, lta, lta_ann, other, other_ann, over_allocated, allocated, allocated_pct, excess_monthly) {
     if (!frm.fields_dict.salary_breakup_html) return;
 
-    let fmt = (val) => format_currency(val, "INR");
+    let cur = frm.doc.currency || "INR";
+    let fmt = (val) => format_currency(val, cur);
+    let warn_banner = over_allocated ? `
+        <div style="background: #fef2f2; border-bottom: 1px solid #fecaca; color: #b91c1c; padding: 10px 18px; font-size: 13px; font-weight: 600;">
+            Total Basic + HRA + LTA (${fmt(Math.round(allocated))} / ${allocated_pct}%) exceeds Total Monthly Gross (${fmt(gross)}) by ${fmt(excess_monthly)}. Please reduce percentages or amounts to save.
+        </div>
+    ` : "";
 
     let html = `
         <div style="margin: 10px 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
             <div style="background: #f8fafc; padding: 12px 18px; border-bottom: 1px solid #e2e8f0; font-weight: 700; color: #1e293b; font-size: 14px; display: flex; justify-content: space-between; align-items: center;">
                 <span>Salary Breakup for Employment Contract</span>
-                <span style="font-size: 12px; color: #64748b; font-weight: normal;">All amounts in INR</span>
+                <span style="font-size: 12px; color: #64748b; font-weight: normal;">All amounts in ${frappe.utils.escape_html(cur)}</span>
             </div>
+            ${warn_banner}
             <table style="width: 100%; border-collapse: collapse; font-size: 13px; text-align: left;">
                 <thead>
                     <tr style="background: #f1f5f9; color: #475569; font-weight: 600; border-bottom: 1px solid #cbd5e1;">
@@ -1090,11 +1186,10 @@ function render_contract_progress_tracker(frm) {
         ];
 
         let current_state = frm.doc.workflow_state || frm.doc.status || "Draft";
-        let is_rejected = (current_state === "Rejected") || current_state.includes("Reject");
-        let is_revision = (current_state === "Returned for Revision") || current_state.includes("Returned for Revision") || current_state.includes("Revision");
-
-        let rejected_stage = is_rejected ? get_contract_rejection_stage(frm) : null;
-        let revision_stage = is_revision ? get_contract_revision_stage(frm) : null;
+        let rejected_stage = get_contract_rejection_stage(frm);
+        let revision_stage = get_contract_revision_stage(frm);
+        let is_rejected = (current_state === "Rejected") || current_state.includes("Reject") || (current_state === "Draft" && !!rejected_stage);
+        let is_revision = (current_state === "Returned for Revision") || current_state.includes("Returned for Revision") || current_state.includes("Revision") || (current_state === "Draft" && !!revision_stage);
 
         let has_all_section_g = !!(
             frm.doc.sent_to_employee_date &&
@@ -1338,21 +1433,23 @@ function setup_workflow_action_buttons(frm) {
         frm.page.clear_actions_menu();
         frm.page.hide_actions_menu();
     }
-    // Strictly suppress any default Frappe 'Submit' button
-    if (frm.doc.status !== "Draft" && frm.doc.workflow_state !== "Draft") {
-        setTimeout(() => {
-            $(".page-actions .btn-primary:contains('Submit'), .page-actions button:contains('Submit')").hide();
-        }, 10);
-        setTimeout(() => {
-            $(".page-actions .btn-primary:contains('Submit'), .page-actions button:contains('Submit')").hide();
-        }, 100);
-    }
+    // Strictly suppress any default Frappe 'Submit' button across all stages
+    setTimeout(() => {
+        $(".page-actions .btn-primary:contains('Submit'), .page-actions button:contains('Submit')").hide();
+    }, 10);
+    setTimeout(() => {
+        $(".page-actions .btn-primary:contains('Submit'), .page-actions button:contains('Submit')").hide();
+    }, 100);
 
-    let state = frm.doc.status || "Draft";
+    let state = frm.doc.workflow_state || frm.doc.status || "Draft";
     let user = frappe.session.user;
     let roles = frappe.user_roles || [];
     let is_admin = roles.includes("Administrator") || roles.includes("System Manager");
     let is_cm_or_creator = (user === frm.doc.owner) || roles.includes("Contract Manager") || is_admin;
+
+    if (frm.wrapper) {
+        $(frm.wrapper).toggleClass("state-active", state === "Active");
+    }
 
     function show_actions() {
         if (frm.page) {
@@ -1366,46 +1463,172 @@ function setup_workflow_action_buttons(frm) {
         }
     }
 
-    if (state === "Draft") {
-        // Single clean primary button labeled "Submit", strictly for creator or Contract Manager
-        if (is_cm_or_creator && frm.page) {
-            frm.page.set_primary_action(__("Submit"), function() {
-                frm.set_value("status", "Pending Team Lead Approval");
-                if (frm.fields_dict["workflow_state"]) {
-                    frm.set_value("workflow_state", "Pending Team Lead Approval");
-                }
-                frm.save().then(() => {
-                    frappe.show_alert({
-                        message: __("Employment Contract submitted to Team Lead for approval"),
-                        indicator: "green"
-                    });
-                });
-            });
+    function transition_employment_contract_state(frm, target_state, freeze_msg, success_msg, indicator = "green") {
+        frappe.dom.freeze(freeze_msg);
+        frm.set_value("status", target_state);
+        if (frm.fields_dict["workflow_state"]) {
+            frm.set_value("workflow_state", target_state);
         }
-    } else if (state === "Returned for Revision" || state.includes("Returned for Revision")) {
-        // Strictly only Contract Manager or document creator can resubmit
-        // Show inside Actions dropdown button: "Resubmit to Team Lead"
-        if (is_cm_or_creator && frm.page) {
-            frm.page.add_action_item(__("Resubmit to Team Lead"), function() {
+        return frm.save().then(() => {
+            frm.reload_doc();
+            frappe.dom.unfreeze();
+            frappe.show_alert({
+                message: success_msg,
+                indicator: indicator
+            });
+        }).catch(() => {
+            frm.reload_doc();
+            frappe.dom.unfreeze();
+        });
+    }
+
+    function validate_required_approvers_before_submit(frm) {
+        const required_approvers = [
+            ["team_lead_approver", __("Level 1 Team Lead Approver")],
+            ["hr_approver", __("Level 2 HR Approver")],
+            ["ceo_approver", __("Level 3 CEO Approver")],
+            ["final_hr_approver", __("Level 4 Final HR Approver")]
+        ];
+        let missing = required_approvers
+            .filter(([field]) => !frm.doc[field])
+            .map(([, label]) => label);
+        if (missing.length) {
+            frappe.msgprint({
+                title: __("Approvers Required"),
+                indicator: "red",
+                message: __(
+                    "Please select all required approvers in <b>Section F &mdash; Approval Section</b> before submitting for approval:<br><ul><li>{0}</li></ul>",
+                    [missing.join("</li><li>")]
+                )
+            });
+            return false;
+        }
+        return true;
+    }
+
+    if (state === "Draft") {
+        let is_cm = check_is_contract_manager(frm);
+        if (is_cm && frm.page) {
+            let has_rejection = !!(get_contract_rejection_stage(frm) || (frm.doc.team_lead_decision && frm.doc.team_lead_decision.includes("Reject")));
+            let has_revision = !!(get_contract_revision_stage(frm) || (frm.doc.team_lead_decision && frm.doc.team_lead_decision.includes("Return")));
+            let btn_label = (has_rejection || has_revision) ? __("Resubmit to Team Lead") : __("Submit to Team Lead");
+
+            frm.page.add_action_item(btn_label, function() {
+                if (!frappe.ui.form.check_mandatory(frm)) return;
+                if (!validate_required_approvers_before_submit(frm)) return;
+
                 frm.set_value("team_lead_decision", "Pending");
                 frm.set_value("hr_decision", "Pending");
                 frm.set_value("ceo_decision", "Pending");
                 frm.set_value("final_hr_decision", "Pending");
-                frm.set_value("status", "Pending Team Lead Approval");
-                if (frm.fields_dict["workflow_state"]) {
-                    frm.set_value("workflow_state", "Pending Team Lead Approval");
-                }
-                frm.save().then(() => {
-                    frappe.show_alert({
-                        message: __("Employment Contract resubmitted to Team Lead for approval"),
-                        indicator: "green"
-                    });
-                });
+                transition_employment_contract_state(
+                    frm,
+                    "Pending Team Lead Approval",
+                    has_rejection ? __("Resubmitting Employment Contract to Team Lead...") : __("Submitting Employment Contract to Team Lead..."),
+                    has_rejection ? __("Employment Contract resubmitted to Team Lead for approval") : __("Employment Contract submitted to Team Lead for approval"),
+                    "green"
+                );
             });
-            show_actions();
+
+            // Dynamic Action / Save toggle in Draft:
+            // 1. When clean (saved), show ONLY the Actions button (with "Submit to Team Lead" or "Resubmit to Team Lead").
+            // 2. When Contract Manager changes any field in Draft, hide Actions and show the green Save button.
+            // 3. Once Save is clicked, it saves, hides Save, and restores the Actions button.
+            function sync_draft_action_save_buttons() {
+                if (frm.is_dirty()) {
+                    if (frm.page && frm.page.actions_btn_group) {
+                        frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+                    }
+                    if (frm.page && frm.page.actions && frm.page.actions.parent) {
+                        frm.page.actions.parent().addClass("hide hidden-xl").hide();
+                    }
+                    frm.enable_save();
+                } else {
+                    frm.page.clear_primary_action();
+                    show_actions();
+                }
+            }
+
+            sync_draft_action_save_buttons();
+
+            $(frm.wrapper).off("input.draft_save change.draft_save").on("input.draft_save change.draft_save", function() {
+                setTimeout(sync_draft_action_save_buttons, 60);
+            });
+        } else {
+            // Other employees (Approvers like Team Lead, HR, CEO) cannot submit or edit in Draft
+            frm.set_read_only();
+            if (frm.page) {
+                frm.page.clear_actions_menu();
+                frm.page.hide_actions_menu();
+                if (frm.page.actions_btn_group) frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+                if (frm.page.actions && frm.page.actions.parent) frm.page.actions.parent().addClass("hide hidden-xl").hide();
+                frm.page.clear_primary_action();
+            }
+            setTimeout(() => {
+                $(".page-actions .actions-btn-group, .page-actions [data-toggle='dropdown']:contains('Actions'), .page-actions button:contains('Actions')").hide();
+            }, 10);
+            setTimeout(() => {
+                $(".page-actions .actions-btn-group, .page-actions [data-toggle='dropdown']:contains('Actions'), .page-actions button:contains('Actions')").hide();
+            }, 150);
+        }
+    } else if (state === "Returned for Revision" || state.includes("Returned for Revision")) {
+        // Strictly only Contract Manager or document creator can resubmit
+        // Show inside Actions dropdown button: "Resubmit to Team Lead"
+        let is_cm = check_is_contract_manager(frm);
+        if (is_cm && frm.page) {
+            frm.page.add_action_item(__("Resubmit to Team Lead"), function() {
+                if (!frappe.ui.form.check_mandatory(frm)) return;
+                if (!validate_required_approvers_before_submit(frm)) return;
+
+                frm.set_value("team_lead_decision", "Pending");
+                frm.set_value("hr_decision", "Pending");
+                frm.set_value("ceo_decision", "Pending");
+                frm.set_value("final_hr_decision", "Pending");
+                transition_employment_contract_state(
+                    frm,
+                    "Pending Team Lead Approval",
+                    __("Resubmitting Employment Contract to Team Lead..."),
+                    __("Employment Contract resubmitted to Team Lead for approval"),
+                    "green"
+                );
+            });
+
+            function sync_revision_action_save_buttons() {
+                if (frm.is_dirty()) {
+                    if (frm.page && frm.page.actions_btn_group) {
+                        frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+                    }
+                    if (frm.page && frm.page.actions && frm.page.actions.parent) {
+                        frm.page.actions.parent().addClass("hide hidden-xl").hide();
+                    }
+                    frm.enable_save();
+                } else {
+                    frm.page.clear_primary_action();
+                    show_actions();
+                }
+            }
+
+            sync_revision_action_save_buttons();
+
+            $(frm.wrapper).off("input.revision_save change.revision_save").on("input.revision_save change.revision_save", function() {
+                setTimeout(sync_revision_action_save_buttons, 60);
+            });
         } else {
             // Other employees (Approvers like Team Lead, HR, CEO) cannot submit or edit
             frm.set_read_only();
+            if (frm.page) {
+                frm.page.clear_actions_menu();
+                frm.page.hide_actions_menu();
+                if (frm.page.actions_btn_group) frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+                if (frm.page.actions && frm.page.actions.parent) frm.page.actions.parent().addClass("hide hidden-xl").hide();
+                frm.page.clear_primary_action();
+            }
+            setTimeout(() => {
+                $(".page-actions .actions-btn-group, .page-actions [data-toggle='dropdown']:contains('Actions'), .page-actions button:contains('Actions')").hide();
+            }, 10);
+            setTimeout(() => {
+                $(".page-actions .actions-btn-group, .page-actions [data-toggle='dropdown']:contains('Actions'), .page-actions button:contains('Actions')").hide();
+            }, 150);
         }
     } else if (state === "Pending Team Lead Approval") {
         let is_tl_authorized = is_admin || (frm.doc.team_lead_approver ? user === frm.doc.team_lead_approver : roles.includes("Team Lead"));
@@ -1413,8 +1636,13 @@ function setup_workflow_action_buttons(frm) {
             frm.page.add_action_item(__("Approve (Team Lead)"), function() {
                 let now_str = frappe.datetime.now_datetime();
                 frm.set_value("team_lead_decision", `Approved [${now_str}]`);
-                frm.set_value("status", "Pending HR Review");
-                frm.save();
+                transition_employment_contract_state(
+                    frm,
+                    "Pending HR Review",
+                    __("Approving contract (Team Lead)..."),
+                    __("Employment Contract approved by Team Lead."),
+                    "green"
+                );
             });
 
             frm.page.add_action_item(__("Return for Revision"), function() {
@@ -1426,6 +1654,14 @@ function setup_workflow_action_buttons(frm) {
             });
 
             show_actions();
+        } else {
+            if (frm.page) {
+                frm.page.clear_actions_menu();
+                frm.page.hide_actions_menu();
+                if (frm.page.actions_btn_group) frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+                if (frm.page.actions && frm.page.actions.parent) frm.page.actions.parent().addClass("hide hidden-xl").hide();
+                frm.page.clear_primary_action();
+            }
         }
     } else if (state === "Pending HR Review") {
         let is_hr_authorized = is_admin || (frm.doc.hr_approver ? user === frm.doc.hr_approver : (roles.includes("HR Manager") || roles.includes("HR User")));
@@ -1433,8 +1669,13 @@ function setup_workflow_action_buttons(frm) {
             frm.page.add_action_item(__("Approve (HR Review)"), function() {
                 let now_str = frappe.datetime.now_datetime();
                 frm.set_value("hr_decision", `Approved [${now_str}]`);
-                frm.set_value("status", "Pending CEO Approval");
-                frm.save();
+                transition_employment_contract_state(
+                    frm,
+                    "Pending CEO Approval",
+                    __("Approving contract (HR Review)..."),
+                    __("Employment Contract approved by HR."),
+                    "green"
+                );
             });
 
             frm.page.add_action_item(__("Return for Revision"), function() {
@@ -1446,6 +1687,14 @@ function setup_workflow_action_buttons(frm) {
             });
 
             show_actions();
+        } else {
+            if (frm.page) {
+                frm.page.clear_actions_menu();
+                frm.page.hide_actions_menu();
+                if (frm.page.actions_btn_group) frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+                if (frm.page.actions && frm.page.actions.parent) frm.page.actions.parent().addClass("hide hidden-xl").hide();
+                frm.page.clear_primary_action();
+            }
         }
     } else if (state === "Pending CEO Approval") {
         let is_ceo_authorized = is_admin || (frm.doc.ceo_approver ? user === frm.doc.ceo_approver : roles.includes("CEO Approver"));
@@ -1453,8 +1702,13 @@ function setup_workflow_action_buttons(frm) {
             frm.page.add_action_item(__("Approve (CEO)"), function() {
                 let now_str = frappe.datetime.now_datetime();
                 frm.set_value("ceo_decision", `Approved [${now_str}]`);
-                frm.set_value("status", "CEO Approved");
-                frm.save();
+                transition_employment_contract_state(
+                    frm,
+                    "CEO Approved",
+                    __("Approving contract (CEO)..."),
+                    __("Employment Contract approved by CEO."),
+                    "green"
+                );
             });
 
             frm.page.add_action_item(__("Return for Revision"), function() {
@@ -1466,6 +1720,14 @@ function setup_workflow_action_buttons(frm) {
             });
 
             show_actions();
+        } else {
+            if (frm.page) {
+                frm.page.clear_actions_menu();
+                frm.page.hide_actions_menu();
+                if (frm.page.actions_btn_group) frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+                if (frm.page.actions && frm.page.actions.parent) frm.page.actions.parent().addClass("hide hidden-xl").hide();
+                frm.page.clear_primary_action();
+            }
         }
     } else if (state === "CEO Approved") {
         let is_ceo = (frm.doc.ceo_approver && user === frm.doc.ceo_approver);
@@ -1548,13 +1810,14 @@ function setup_workflow_action_buttons(frm) {
                 }
 
                 frappe.dom.freeze(__("Activating Employment Contract..."));
+                frm.set_value("status", "Active");
                 frm.save().then(() => {
                     frappe.xcall("frappe.model.workflow.apply_workflow", {
                         doc: frm.doc,
                         action: "Execute Contract"
                     }).then(doc => {
                         frappe.model.sync(doc);
-                        frm.refresh();
+                        frm.reload_doc();
                         frappe.dom.unfreeze();
                         frappe.show_alert({
                             message: __("Employment Contract countersigned and activated successfully!"),
@@ -1566,7 +1829,7 @@ function setup_workflow_action_buttons(frm) {
                             frm.set_value("workflow_state", "Active");
                         }
                         frm.save().then(() => {
-                            frm.refresh();
+                            frm.reload_doc();
                             frappe.dom.unfreeze();
                             frappe.show_alert({
                                 message: __("Employment Contract countersigned and activated successfully!"),
@@ -1625,20 +1888,113 @@ function setup_workflow_action_buttons(frm) {
                 $(".page-actions .actions-btn-group, .page-actions [data-toggle='dropdown']:contains('Actions'), .page-actions button:contains('Actions'), .page-actions button:contains('Countersign')").hide();
             }, 150);
         }
-    } else if (state === "Rejected" && (is_admin || user === frm.doc.owner)) {
-        if (frm.page) {
-            frm.page.add_action_item(__("Reopen as Draft"), function() {
-                frappe.confirm(__("Are you sure you want to reopen this rejected contract as Draft?"), function() {
-                    frm.set_value("status", "Draft");
-                    frm.set_value("team_lead_decision", "Pending");
-                    frm.set_value("hr_decision", "Pending");
-                    frm.set_value("ceo_decision", "Pending");
-                    frm.set_value("final_hr_decision", "Pending");
-                    frm.save();
-                });
+    } else if (state === "Rejected") {
+        let is_cm = check_is_contract_manager(frm);
+        if (is_cm && frm.page) {
+            frm.page.add_action_item(__("Resubmit to Team Lead"), function() {
+                if (!frappe.ui.form.check_mandatory(frm)) return;
+                if (!validate_required_approvers_before_submit(frm)) return;
+
+                frm.set_value("team_lead_decision", "Pending");
+                frm.set_value("hr_decision", "Pending");
+                frm.set_value("ceo_decision", "Pending");
+                frm.set_value("final_hr_decision", "Pending");
+                transition_employment_contract_state(
+                    frm,
+                    "Pending Team Lead Approval",
+                    __("Resubmitting Employment Contract to Team Lead..."),
+                    __("Employment Contract resubmitted to Team Lead for approval"),
+                    "green"
+                );
             });
 
+            function sync_rejected_action_save_buttons() {
+                if (frm.is_dirty()) {
+                    if (frm.page && frm.page.actions_btn_group) {
+                        frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+                    }
+                    if (frm.page && frm.page.actions && frm.page.actions.parent) {
+                        frm.page.actions.parent().addClass("hide hidden-xl").hide();
+                    }
+                    frm.enable_save();
+                } else {
+                    frm.page.clear_primary_action();
+                    show_actions();
+                }
+            }
+
+            sync_rejected_action_save_buttons();
+
+            $(frm.wrapper).off("input.rejected_save change.rejected_save").on("input.rejected_save change.rejected_save", function() {
+                setTimeout(sync_rejected_action_save_buttons, 60);
+            });
+        } else {
+            frm.set_read_only();
+            if (frm.page) {
+                frm.page.clear_actions_menu();
+                frm.page.hide_actions_menu();
+                if (frm.page.actions_btn_group) frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+                if (frm.page.actions && frm.page.actions.parent) frm.page.actions.parent().addClass("hide hidden-xl").hide();
+                frm.page.clear_primary_action();
+            }
+            setTimeout(() => {
+                $(".page-actions .actions-btn-group, .page-actions [data-toggle='dropdown']:contains('Actions'), .page-actions button:contains('Actions')").hide();
+            }, 10);
+            setTimeout(() => {
+                $(".page-actions .actions-btn-group, .page-actions [data-toggle='dropdown']:contains('Actions'), .page-actions button:contains('Actions')").hide();
+            }, 150);
+        }
+    } else if (state === "Active") {
+        if (frm.page) {
+            frm.page.clear_secondary_action();
+            if (frm.page.btn_secondary) {
+                frm.page.btn_secondary.addClass("hide").hide();
+            }
+        }
+
+        let is_cm_or_admin = is_admin || roles.includes("Contract Manager");
+        let is_fixed_term = frm.doc.engagement_type === "Fixed Term";
+
+        if (is_cm_or_admin && is_fixed_term && frm.page) {
+            frm.page.add_action_item(__("Contract Extension"), function() {
+                frappe.call({
+                    method: "access_custom.access_custom.doctype.employment_contract_extension.employment_contract_extension.check_active_employment_extension",
+                    args: { contract_id: frm.doc.name },
+                    callback: function(r) {
+                        if (r.message && r.message.active) {
+                            frappe.msgprint({
+                                title: __("Active Extension In Progress"),
+                                indicator: "orange",
+                                message: __(
+                                    "Cannot initiate <b>Contract Extension</b> for this contract. An active <b>{0}</b> (<a href='/app/{1}/{2}'><b>{2}</b></a>) is currently in progress (Status: <b>{3}</b>). Only one extension request can be active at a time until completed or rejected.",
+                                    [
+                                        r.message.doctype,
+                                        r.message.route,
+                                        r.message.name,
+                                        r.message.status
+                                    ]
+                                )
+                            });
+                        } else {
+                            frappe.new_doc("Employment Contract Extension", {
+                                contract: frm.doc.name,
+                                employee_name: frm.doc.employee_name,
+                                organization: frm.doc.requesting_organization || frm.doc.organization,
+                                project_name: frm.doc.project || frm.doc.project_name,
+                                current_end_date: frm.doc.proposed_end_date,
+                                current_fee: frm.doc.compensation_amount
+                            });
+                        }
+                    }
+                });
+            });
             show_actions();
+        } else if (frm.page) {
+            frm.page.clear_actions_menu();
+            frm.page.hide_actions_menu();
+            if (frm.page.actions_btn_group) frm.page.actions_btn_group.addClass("hide hidden-xl").hide();
+            if (frm.page.actions && frm.page.actions.parent) frm.page.actions.parent().addClass("hide hidden-xl").hide();
+            frm.page.clear_primary_action();
         }
     }
 }
@@ -1665,14 +2021,36 @@ function prompt_revision_reason(frm, tier_name) {
                 frm.set_value("team_lead_decision", `Returned for Revision [${now_str}]`);
                 frm.set_value("team_lead_remarks", values.comments);
             } else if (tier_name.includes("HR")) {
-                frm.set_value("hr_decision", `Returned for Revision [${now_str}]`);
-                frm.set_value("hr_remarks", values.comments);
+                if (tier_name.includes("Final")) {
+                    frm.set_value("final_hr_decision", `Returned for Revision [${now_str}]`);
+                    frm.set_value("final_hr_remarks", values.comments);
+                } else {
+                    frm.set_value("hr_decision", `Returned for Revision [${now_str}]`);
+                    frm.set_value("hr_remarks", values.comments);
+                }
             } else if (tier_name.includes("CEO")) {
                 frm.set_value("ceo_decision", `Returned for Revision [${now_str}]`);
                 frm.set_value("ceo_remarks", values.comments);
             }
-            frm.set_value("status", "Returned for Revision");
-            frm.save();
+
+            frappe.dom.freeze(__("Returning contract for revision..."));
+            frm.set_value("status", "Draft");
+            if (frm.fields_dict["workflow_state"]) {
+                frm.set_value("workflow_state", "Draft");
+            }
+
+            frm.save().then(() => {
+                frm.reload_doc();
+                frappe.dom.unfreeze();
+                frappe.show_alert({
+                    message: __("Employment Contract returned to Draft for revision."),
+                    indicator: "orange"
+                });
+            }).catch(() => {
+                frm.reload_doc();
+                frappe.dom.unfreeze();
+            });
+
             d.hide();
         }
     });
@@ -1701,14 +2079,36 @@ function prompt_rejection_reason(frm, tier_name) {
                 frm.set_value("team_lead_decision", `Rejected [${now_str}]`);
                 frm.set_value("team_lead_remarks", values.comments);
             } else if (tier_name.includes("HR")) {
-                frm.set_value("hr_decision", `Rejected [${now_str}]`);
-                frm.set_value("hr_remarks", values.comments);
+                if (tier_name.includes("Final")) {
+                    frm.set_value("final_hr_decision", `Rejected [${now_str}]`);
+                    frm.set_value("final_hr_remarks", values.comments);
+                } else {
+                    frm.set_value("hr_decision", `Rejected [${now_str}]`);
+                    frm.set_value("hr_remarks", values.comments);
+                }
             } else if (tier_name.includes("CEO")) {
                 frm.set_value("ceo_decision", `Rejected [${now_str}]`);
                 frm.set_value("ceo_remarks", values.comments);
             }
-            frm.set_value("status", "Rejected");
-            frm.save();
+
+            frappe.dom.freeze(__("Rejecting employment contract..."));
+            frm.set_value("status", "Draft");
+            if (frm.fields_dict["workflow_state"]) {
+                frm.set_value("workflow_state", "Draft");
+            }
+
+            frm.save().then(() => {
+                frm.reload_doc();
+                frappe.dom.unfreeze();
+                frappe.show_alert({
+                    message: __("Employment Contract rejected and returned to Draft."),
+                    indicator: "red"
+                });
+            }).catch(() => {
+                frm.reload_doc();
+                frappe.dom.unfreeze();
+            });
+
             d.hide();
         }
     });
@@ -1719,6 +2119,32 @@ function prompt_rejection_reason(frm, tier_name) {
 // ==============================================================================
 // 10. PDF Attachment Validation (Strict PDF-Only)
 // ==============================================================================
+function setup_pdf_upload_restrictions(frm) {
+    if (!frm) return;
+    const pdf_fields = ["employee_signed_contract", "final_executed_contract", "employee_cv"];
+    pdf_fields.forEach(fn => {
+        let fld = frm.get_field(fn);
+        if (fld) {
+            fld.df.options = Object.assign({}, fld.df.options, {
+                restrictions: {
+                    allowed_file_types: [".pdf", "application/pdf"]
+                }
+            });
+            if (!fld._pdf_restricted_bound) {
+                fld._pdf_restricted_bound = true;
+                fld.on_attach_click = function() {
+                    this.set_upload_options();
+                    if (!this.upload_options.restrictions) {
+                        this.upload_options.restrictions = {};
+                    }
+                    this.upload_options.restrictions.allowed_file_types = [".pdf", "application/pdf"];
+                    this.file_uploader = new frappe.ui.FileUploader(this.upload_options);
+                };
+            }
+        }
+    });
+}
+
 function validate_pdf_attachment(frm, fieldname) {
     let file_url = frm.doc[fieldname];
     if (!file_url) return true;
@@ -1728,7 +2154,17 @@ function validate_pdf_attachment(frm, fieldname) {
 
     if (ext !== "pdf") {
         let field_label = frm.get_docfield(fieldname)?.label || fieldname;
+        
+        // Immediately reset model value and DOM input control
         frm.set_value(fieldname, null);
+        let fld = frm.get_field(fieldname);
+        if (fld) {
+            fld.set_input(null);
+            fld.refresh();
+        }
+        if (frm.attachments && typeof frm.attachments.remove_attachment_by_filename === "function") {
+            frm.attachments.remove_attachment_by_filename(file_url);
+        }
 
         // Deduplicate: prevent firing duplicate popups within 1.5 seconds
         let now = Date.now();
@@ -1775,7 +2211,7 @@ function validate_pdf_attachment(frm, fieldname) {
 }
 
 function setup_status_indicator(frm) {
-    let s = frm.doc.status || frm.doc.workflow_state || "Draft";
+    let s = frm.doc.workflow_state || frm.doc.status || "Draft";
     let color = "blue";
     if (s === "Active" || s.includes("Approved")) color = "green";
     else if (s.includes("Revision") || s.includes("Pending") || s.includes("Issued") || s.includes("Signature")) color = "orange";
@@ -1866,7 +2302,7 @@ function render_contract_banners(frm) {
     let state = frm.doc.workflow_state || frm.doc.status || "Draft";
 
     let rejected_stage = get_contract_rejection_stage(frm);
-    if (rejected_stage && (state === "Rejected" || state.includes("Reject"))) {
+    if (rejected_stage && (state === "Rejected" || state.includes("Reject") || state === "Draft")) {
         let banner_html = `
         <div class="contract-rejection-banner" style="margin-bottom: 15px; padding: 14px 18px; background: #fef2f2; border: 1px solid #f87171; border-left: 6px solid #dc2626; border-radius: 8px; box-shadow: 0 1px 3px rgba(220, 38, 38, 0.08);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -1939,7 +2375,7 @@ function render_contract_banners(frm) {
     }
 
     let revision_stage = get_contract_revision_stage(frm);
-    if (revision_stage && (state === "Returned for Revision" || state.includes("Returned for Revision"))) {
+    if (revision_stage && (state === "Returned for Revision" || state.includes("Returned for Revision") || state === "Draft")) {
         let banner_html = `
         <div class="contract-rejection-banner" style="margin-bottom: 15px; padding: 14px 18px; background: #fffbeb; border: 1px solid #fde68a; border-left: 6px solid #d97706; border-radius: 8px; box-shadow: 0 1px 3px rgba(217, 119, 6, 0.08);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -2028,4 +2464,48 @@ function render_contract_banners(frm) {
             frm.dashboard.parent.show();
         }
     }
+
+    if (state === "Active") {
+        check_active_employment_extension_banner(frm);
+    }
+}
+
+function check_active_employment_extension_banner(frm) {
+    if (!frm || !frm.doc || !frm.doc.name || frm.is_new()) return;
+    let now = Date.now();
+    if (frm._ece_banner_promise_for === frm.doc.name && frm._ece_last_fetch && (now - frm._ece_last_fetch < 1200)) {
+        render_active_employment_extension_banner(frm, frm._ece_cached_ext);
+        return;
+    }
+    if (frm._ece_banner_loading) return;
+    frm._ece_banner_loading = true;
+
+    frappe.db.get_list("Employment Contract Extension", {
+        filters: {
+            contract: frm.doc.name,
+            docstatus: 0,
+            workflow_state: ["!=", "Rejected"]
+        },
+        fields: ["name", "workflow_state", "extension_months"],
+        order_by: "creation desc",
+        limit: 1
+    }).then(exts => {
+        frm._ece_banner_loading = false;
+        frm._ece_banner_promise_for = frm.doc.name;
+        frm._ece_last_fetch = Date.now();
+        frm._ece_cached_ext = (exts && exts.length > 0) ? exts[0] : null;
+        render_active_employment_extension_banner(frm, frm._ece_cached_ext);
+    }).catch(() => {
+        frm._ece_banner_loading = false;
+    });
+}
+
+function render_active_employment_extension_banner(frm, ext) {
+    if (!ext || !frm.dashboard) return;
+    frm.page.set_indicator(__("Under Extension Process"), "orange");
+    frm.dashboard.clear_headline();
+    frm.dashboard.set_headline(
+        __(`ℹ️ Active Extension in progress: <a href="/app/employment-contract-extension/${encodeURIComponent(ext.name)}"><b>${frappe.utils.escape_html(ext.name)}</b></a> (${frappe.utils.escape_html(ext.extension_months ? ext.extension_months + " Months" : "Extension")}) is currently <b>${frappe.utils.escape_html(ext.workflow_state || "Pending Review")}</b>`),
+        "orange"
+    );
 }

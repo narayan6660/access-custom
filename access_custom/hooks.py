@@ -26,7 +26,7 @@ app_license = "mit"
 
 # include js, css files in header of desk.html
 # app_include_css = "/assets/access_custom/css/access_custom.css"
-app_include_js = "/assets/access_custom/js/access_custom.js?v=20261125_134500"
+app_include_js = "/assets/access_custom/js/access_custom.js?v=20261214_115000"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/access_custom/css/access_custom.css"
@@ -206,7 +206,7 @@ doc_events = {
 
 scheduler_events = {
     "daily": [
-        "access_custom.access_custom.doctype.consultant_contract.consultant_contract.check_and_mark_expired_contracts"
+        "access_custom.access_custom.doctype.consultant_contract.consultant_contract.check_and_mark_expired_contracts",
     ]
 }
 
@@ -323,7 +323,7 @@ auto_cancel_exempted_doctypes = ["Auto Repeat"]
 # ]
 fixtures = [
     # Customizations & Scripts
-    {"dt": "Role", "filters": [["name", "in", ["Line Manager"]]]},
+    {"dt": "Role", "filters": [["name", "in", ["Line Manager", "CRM Manager"]]]},
     {"dt": "DocType", "filters": [["module", "=", "Access Custom"], ["custom", "=", 1]]},
     "Custom Field",
     "Property Setter",
@@ -353,8 +353,8 @@ fixtures = [
     "Leave Type", 
     "Email Template",
 
-    # Consultant Contract Templates & Print Formats
-    {"dt": "Print Format", "filters": [["doc_type", "=", "Consultant Contract"]]},
+    # Contract & Extension Templates & Print Formats
+    {"dt": "Print Format", "filters": [["doc_type", "in", ["Consultant Contract", "Consultant Contract Extension", "Employment Contract", "Employment Contract Extension"]]]},
     {"dt": "Contract Template"}
 ]
 

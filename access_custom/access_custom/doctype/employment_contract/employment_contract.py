@@ -49,7 +49,7 @@ class EmploymentContract(Document):
                     self.start_date = start
             return
 
-        # Close-ended logic
+        # Fixed Term logic
         if start and end:
             s_date = getdate(start)
             e_date = getdate(end)
@@ -123,6 +123,12 @@ class EmploymentContract(Document):
         h_pct = float(self.get("hra_percent") if self.get("hra_percent") is not None else 50.0)
         l_pct = float(self.get("lta_percent") if self.get("lta_percent") is not None else 10.0)
 
+        if b_pct < 0 or h_pct < 0 or l_pct < 0:
+            frappe.throw(
+                frappe._("Salary component percentages cannot be negative."),
+                frappe.ValidationError,
+            )
+
         def r_up(val):
             return int(val + 0.5) if val >= 0 else int(val - 0.5)
 
@@ -153,8 +159,20 @@ class EmploymentContract(Document):
             d7 = d4 * (l_pct / 100.0)
             e7 = d7 * 12.0
 
-        # 4. Other Allowance
-        d8 = d4 - (d5 + d6 + d7)
+        # 4. Validate total allocation does not exceed 100% of Monthly Gross
+        allocated = d5 + d6 + d7
+        if allocated > d4 + 0.01:
+            effective_pct = round((allocated / d4) * 100, 2) if d4 > 0 else round(b_pct + (b_pct * h_pct / 100.0) + l_pct, 2)
+            frappe.throw(
+                frappe._(
+                    "Total of Basic + HRA + LTA (<b>{0:,.2f}</b> / <b>{1}%</b>) exceeds Total Monthly Gross (<b>{2:,.2f}</b>). "
+                    "Please reduce the percentages or component amounts so the total does not exceed 100%."
+                ).format(allocated, effective_pct, d4),
+                frappe.ValidationError,
+            )
+
+        # 5. Other Allowance
+        d8 = d4 - allocated
         e8 = e4 - (e5 + e6 + e7)
         if d8 < 0:
             d8 = 0.0
@@ -233,12 +251,10 @@ class EmploymentContract(Document):
                 self.request_id = user_full
 
     def sync_workflow_status(self):
-        wf = self.get("workflow_state")
-        st = self.get("status")
-        if st and st != wf:
-            self.workflow_state = st
-        elif wf and not st:
-            self.status = wf
+        if getattr(self, "workflow_state", None):
+            self.status = self.workflow_state
+        elif getattr(self, "status", None):
+            self.workflow_state = self.status
 
     def validate_pdf_attachments(self):
         attachments_to_check = [
@@ -287,7 +303,7 @@ class EmploymentContract(Document):
 
         old_state = old_doc.status or old_doc.workflow_state or "Draft"
         if old_state != state:
-            if old_state in ["Draft", "Returned for Revision"] and state == "Pending Team Lead Approval":
+            if old_state in ["Draft", "Returned for Revision", "Rejected"] and state == "Pending Team Lead Approval":
                 is_cm = ("Contract Manager" in roles) or (self.owner == user)
                 is_approver = user in [self.team_lead_approver, self.hr_approver, getattr(self, "ceo_approver", None), getattr(self, "final_hr_approver", None)]
                 if is_approver and self.owner != user:
@@ -362,11 +378,39 @@ class EmploymentContract(Document):
             )
 
     def validate_submission_requirements(self):
-        if self.get("engagement_type") == "Close-ended" and not self.get("proposed_end_date"):
+        if self.get("engagement_type") in ["Fixed Term", "Close-ended"] and not self.get("proposed_end_date"):
             frappe.throw(
-                frappe._("Proposed End Date is mandatory for Close-ended contracts."),
+                frappe._("Proposed End Date is mandatory for Fixed Term contracts."),
                 frappe.ValidationError
             )
+
+        state = self.get("workflow_state") or self.get("status") or "Draft"
+        old_doc = None if self.is_new() else self.get_doc_before_save()
+        old_state = (old_doc.get("workflow_state") or old_doc.get("status") or "Draft") if old_doc else "Draft"
+
+        is_submitting = (
+            (self.is_new() and state not in ["Draft", "Rejected"] and "Returned for Revision" not in state)
+            or (
+                old_doc is not None
+                and (old_state in ["Draft", "Rejected"] or "Returned for Revision" in old_state)
+                and state == "Pending Team Lead Approval"
+            )
+        )
+        if is_submitting:
+            required_approvers = [
+                ("team_lead_approver", "Level 1 Team Lead Approver"),
+                ("hr_approver", "Level 2 HR Approver"),
+                ("ceo_approver", "Level 3 CEO Approver"),
+                ("final_hr_approver", "Level 4 Final HR Approver"),
+            ]
+            missing = [label for field, label in required_approvers if not self.get(field)]
+            if missing:
+                frappe.throw(
+                    frappe._(
+                        "Please select all required approvers in <b>Section F &mdash; Approval Section</b> before submitting for approval: <b>{0}</b>."
+                    ).format(", ".join(missing)),
+                    frappe.ValidationError,
+                )
 
 
 def generate_employment_contract_number(company, request_date=None, current_docname=None):
@@ -470,17 +514,43 @@ def get_employment_pipeline_stats():
 
 
 @frappe.whitelist()
-def check_company_has_contract_template(company):
+def check_company_has_contract_template(company, engagement_type=None):
     if not company:
         return {"has_template": False, "template_name": None}
     clean_company = company.strip()
 
-    # Filter strictly for Employment Contract Template (never match Consultant templates)
-    res = frappe.db.sql("""
+    # If Fixed Term, look for a dedicated Fixed Term template for this company
+    if engagement_type == "Fixed Term":
+        res_fixed = frappe.db.sql("""
+            SELECT name, company FROM `tabContract Template`
+            WHERE (company = %(company)s OR LOWER(TRIM(company)) = LOWER(TRIM(%(company)s)))
+              AND (name LIKE '%%Fixed Term%%' OR title LIKE '%%Fixed Term%%')
+              AND (name LIKE '%%Employment%%' OR title LIKE '%%Employment%%')
+              AND name NOT LIKE '%%Consultant%%'
+              AND name NOT LIKE '%%Extension%%'
+              AND title NOT LIKE '%%Extension%%'
+            ORDER BY creation DESC
+            LIMIT 1
+        """, {"company": clean_company}, as_dict=True)
+        if res_fixed and res_fixed[0].get("name"):
+            return {
+                "has_template": True,
+                "template_name": res_fixed[0]["name"],
+                "matched_company": res_fixed[0].get("company")
+            }
+
+    # Default / Open-ended: prioritize standard template (excluding Fixed Term and Extension)
+    cond_extra = (
+        "AND name NOT LIKE '%%Fixed Term%%' AND title NOT LIKE '%%Fixed Term%%' "
+        "AND name NOT LIKE '%%Extension%%' AND title NOT LIKE '%%Extension%%'"
+    )
+
+    res = frappe.db.sql(f"""
         SELECT name, company FROM `tabContract Template`
         WHERE (company = %(company)s OR LOWER(TRIM(company)) = LOWER(TRIM(%(company)s)))
           AND (name LIKE '%%Employment%%' OR title LIKE '%%Employment%%')
           AND name NOT LIKE '%%Consultant%%'
+          {cond_extra}
         ORDER BY creation DESC
         LIMIT 1
     """, {"company": clean_company}, as_dict=True)
@@ -491,6 +561,25 @@ def check_company_has_contract_template(company):
             "template_name": res[0]["name"],
             "matched_company": res[0].get("company")
         }
+
+    # Fallback to any non-extension employment template for this company
+    res_fallback = frappe.db.sql("""
+        SELECT name, company FROM `tabContract Template`
+        WHERE (company = %(company)s OR LOWER(TRIM(company)) = LOWER(TRIM(%(company)s)))
+          AND (name LIKE '%%Employment%%' OR title LIKE '%%Employment%%')
+          AND name NOT LIKE '%%Consultant%%'
+          AND name NOT LIKE '%%Extension%%'
+          AND title NOT LIKE '%%Extension%%'
+        ORDER BY creation DESC
+        LIMIT 1
+    """, {"company": clean_company}, as_dict=True)
+    if res_fallback and res_fallback[0].get("name"):
+        return {
+            "has_template": True,
+            "template_name": res_fallback[0]["name"],
+            "matched_company": res_fallback[0].get("company")
+        }
+
     return {"has_template": False, "template_name": None}
 
 
@@ -512,11 +601,13 @@ def get_employment_contract_templates(doctype, txt, searchfield, start, page_len
 
     conds = [
         "(name LIKE %(emp_pattern)s OR title LIKE %(emp_pattern)s)",
-        "(name NOT LIKE %(con_pattern)s AND title NOT LIKE %(con_pattern)s)"
+        "(name NOT LIKE %(con_pattern)s AND title NOT LIKE %(con_pattern)s)",
+        "(name NOT LIKE %(ext_pattern)s AND title NOT LIKE %(ext_pattern)s)",
     ]
     params = {
         "emp_pattern": "%Employment%",
         "con_pattern": "%Consultant%",
+        "ext_pattern": "%Extension%",
         "txt": f"%{txt or ''}%",
         "start": start,
         "page_len": page_len

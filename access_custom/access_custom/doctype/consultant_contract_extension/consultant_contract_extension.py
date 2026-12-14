@@ -4,7 +4,7 @@ from access_custom.contract_lifecycle import validate_single_active_consultant_c
 
 import frappe
 from frappe.model.document import Document
-from frappe.utils import add_months, getdate
+from frappe.utils import add_months, getdate, nowdate
 
 class ConsultantContractExtension(Document):
     def validate(self):
@@ -14,6 +14,8 @@ class ConsultantContractExtension(Document):
                 "Consultant Contract",
                 self.contract,
                 [
+                    "organization",
+                    "requesting_organization",
                     "team_lead_approver",
                     "hr_approver",
                     "ceo_approver",
@@ -25,6 +27,8 @@ class ConsultantContractExtension(Document):
                 as_dict=True
             )
             if parent_doc:
+                if not self.get("organization") and (parent_doc.organization or parent_doc.requesting_organization):
+                    self.organization = parent_doc.organization or parent_doc.requesting_organization
                 if not self.current_end_date:
                     self.current_end_date = parent_doc.end_date or parent_doc.proposed_end_date
                 if not self.current_fee:
@@ -35,6 +39,11 @@ class ConsultantContractExtension(Document):
                     self.hr_approver = parent_doc.hr_approver
                 if not self.ceo_approver and parent_doc.ceo_approver:
                     self.ceo_approver = parent_doc.ceo_approver
+
+        if self.get("organization") and not self.get("contract_template"):
+            tpl_res = check_company_has_extension_template(self.organization)
+            if tpl_res and tpl_res.get("has_template") and tpl_res.get("template_name"):
+                self.contract_template = tpl_res["template_name"]
 
         # Auto-calculate revised end date
         if self.current_end_date and self.extension_months and not self.revised_end_date:
@@ -51,6 +60,8 @@ class ConsultantContractExtension(Document):
 
         self.validate_pdf_attachments()
         self.validate_approver_permissions()
+        if (self.workflow_state == "Contract Extended" or self.status == "Contract Extended"):
+            self.validate_extension_documentation()
         validate_single_active_consultant_contract_action(self)
 
     def validate_pdf_attachments(self):
@@ -124,6 +135,30 @@ class ConsultantContractExtension(Document):
             if self.hr_remarks != old_doc.hr_remarks:
                 frappe.throw(frappe._("Cannot edit HR remarks during CEO stage."))
 
+    def validate_extension_documentation(self):
+        missing = []
+        if not self.get("extension_appendix"):
+            missing.append("upload the signed <b>Extension Agreement / Appendix (PDF)</b>")
+        if not self.get("extension_date"):
+            missing.append("select the <b>Extension / Documentation Date</b>")
+        if missing:
+            frappe.throw(
+                frappe._("Please {0} in the <b>Documentation</b> section before extending the contract.").format(" and ".join(missing)),
+                frappe.ValidationError,
+            )
+
+    def before_submit(self):
+        user = frappe.session.user
+        roles = frappe.get_roles(user)
+        is_admin = user == "Administrator" or "System Manager" in roles
+        is_cm = is_admin or ("Contract Manager" in roles) or (self.owner == user)
+        if not is_cm:
+            frappe.throw(
+                frappe._("Only the Contract Manager is authorized to upload the documentation and extend the contract."),
+                frappe.PermissionError,
+            )
+        self.validate_extension_documentation()
+
     def on_submit(self):
         # Update parent contract's end date, proposed fee, and log extension
         if self.contract and self.revised_end_date:
@@ -174,3 +209,77 @@ def record_extension_approver_decision(name, decision_field, decision_val, remar
 
     frappe.db.commit()
     return {"status": "success", "decision_val": decision_val, "remarks_val": remarks_val}
+
+
+@frappe.whitelist()
+def check_company_has_extension_template(company):
+    if not company:
+        return {"has_template": False, "template_name": None}
+    clean_company = company.strip()
+    if clean_company.lower() == "access health international-sea":
+        return {"has_template": False, "template_name": None}
+
+    res = frappe.db.sql("""
+        SELECT name, company FROM `tabContract Template`
+        WHERE (company = %(company)s OR LOWER(TRIM(company)) = LOWER(TRIM(%(company)s)))
+          AND (name LIKE '%%Consultant%%' OR title LIKE '%%Consultant%%')
+          AND (name LIKE '%%Extension%%' OR title LIKE '%%Extension%%')
+          AND name NOT LIKE '%%Employment%%'
+        ORDER BY creation DESC
+        LIMIT 1
+    """, {"company": clean_company}, as_dict=True)
+
+    if res and res[0].get("name"):
+        return {
+            "has_template": True,
+            "template_name": res[0]["name"],
+            "matched_company": res[0].get("company"),
+        }
+    return {"has_template": False, "template_name": None}
+
+
+@frappe.whitelist()
+def get_consultant_extension_templates(doctype, txt, searchfield, start, page_len, filters=None):
+    start = int(start or 0)
+    page_len = int(page_len or 20)
+
+    if isinstance(filters, str):
+        import json
+        try:
+            filters = json.loads(filters)
+        except Exception:
+            filters = {}
+    elif not filters:
+        filters = {}
+
+    company = (filters.get("company") or "").strip()
+    if company.lower() == "access health international-sea":
+        return []
+
+    conds = [
+        "(name LIKE %(con_pattern)s OR title LIKE %(con_pattern)s)",
+        "(name LIKE %(ext_pattern)s OR title LIKE %(ext_pattern)s)",
+        "(name NOT LIKE %(emp_pattern)s AND title NOT LIKE %(emp_pattern)s)",
+        "COALESCE(company, '') != 'ACCESS Health International-SEA'",
+    ]
+    params = {
+        "con_pattern": "%Consultant%",
+        "ext_pattern": "%Extension%",
+        "emp_pattern": "%Employment%",
+        "txt": f"%{txt or ''}%",
+        "start": start,
+        "page_len": page_len,
+    }
+    if company:
+        conds.append("(company = %(company)s OR LOWER(TRIM(company)) = LOWER(TRIM(%(company)s)))")
+        params["company"] = company
+
+    cond_sql = " AND ".join(conds)
+    return frappe.db.sql(f"""
+        SELECT name, company
+        FROM `tabContract Template`
+        WHERE {cond_sql}
+          AND (name LIKE %(txt)s OR title LIKE %(txt)s)
+        ORDER BY name ASC
+        LIMIT %(start)s, %(page_len)s
+    """, params)

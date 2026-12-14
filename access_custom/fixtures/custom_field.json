@@ -7049,7 +7049,7 @@
   "name": "Employee-custom_active_employee_contract",
   "no_copy": 0,
   "non_negative": 0,
-  "options": "Contract",
+  "options": "Employment Contract",
   "permlevel": 0,
   "placeholder": null,
   "precision": "",

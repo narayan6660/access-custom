@@ -97,7 +97,7 @@ def get_available_consultant_contracts(doctype, txt, searchfield, start, page_le
 def get_available_employee_contracts(doctype, txt, searchfield, start, page_length, filters):
     """
     Search query for custom_active_employee_contract link field on Employee.
-    Excludes active contracts that have already been linked to an employee.
+    Excludes active employment contracts that have already been linked to an employee.
     """
     current_employee = filters.get("current_employee") if isinstance(filters, dict) else None
 
@@ -109,7 +109,7 @@ def get_available_employee_contracts(doctype, txt, searchfield, start, page_leng
     used_contracts = frappe.get_all("Employee", filters=emp_filters, pluck="custom_active_employee_contract")
     used_contracts = [c for c in used_contracts if c]
 
-    contract_filters = [["custom_contract_status", "in", ["Active", "Issued", "CEO Approved", "Internally Approved"]]]
+    contract_filters = [["status", "=", "Active"], ["docstatus", "=", 1]]
     if used_contracts:
         contract_filters.append(["name", "not in", used_contracts])
 
@@ -117,14 +117,14 @@ def get_available_employee_contracts(doctype, txt, searchfield, start, page_leng
     if txt:
         or_filters = [
             ["name", "like", f"%{txt}%"],
-            ["party_name", "like", f"%{txt}%"]
+            ["employee_name", "like", f"%{txt}%"]
         ]
 
     return frappe.get_all(
-        "Contract",
+        "Employment Contract",
         filters=contract_filters,
         or_filters=or_filters,
-        fields=["name", "party_name"],
+        fields=["name", "employee_name"],
         start=start,
         page_length=page_length,
         order_by="modified desc",

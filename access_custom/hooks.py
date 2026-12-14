@@ -323,7 +323,7 @@ fixtures = [
     "Workflow Action Master",
 
     # Notifications & Email Configuration
-    "Notification",
+    {"dt": "Notification", "filters": [["is_standard", "=", 0]]},
 
     # Portal HTML Blocks (Company Policy records excluded to avoid test data)
     "Custom HTML Block",

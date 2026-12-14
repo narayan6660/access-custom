@@ -2919,7 +2919,7 @@
   "docstatus": 0,
   "doctype": "Notification",
   "document_type": "Interview",
-  "enabled": 1,
+  "enabled": 0,
   "event": "Save",
   "from_attach_field": null,
   "is_standard": 0,

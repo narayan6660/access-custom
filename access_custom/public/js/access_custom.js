@@ -568,3 +568,36 @@ setInterval(patchGridRowForm, 300);
         setTimeout(applyLibraryShortcutVisibility, 1500);
     });
 })();
+
+// ACCESS_CUSTOM_KEEP_READONLY_VISIBLE
+// Keep empty read-only form controls visible instead of hiding them (replaces core base_control.js edit)
+(function () {
+    if (frappe.ui && frappe.ui.form && frappe.ui.form.Control && !frappe.ui.form.Control.__access_custom_patched) {
+        const origGetStatus = frappe.ui.form.Control.prototype.get_status;
+        frappe.ui.form.Control.prototype.get_status = function (explain) {
+            const status = origGetStatus.call(this, explain);
+            if (status === "None" && this.doctype && !this.only_input) {
+                let perm_status = frappe.perm.get_field_display_status(
+                    this.df,
+                    frappe.model.get_doc(this.doctype, this.docname),
+                    this.perm || (this.frm && this.frm.perm),
+                    false
+                );
+                if (
+                    perm_status === "Write" &&
+                    (this.grid || (this.layout && this.layout.grid && !cint(this.df.allow_on_submit)))
+                ) {
+                    const grid = this.grid || this.layout.grid;
+                    if (grid && grid.display_status == "Read") {
+                        perm_status = "Read";
+                    }
+                }
+                if (perm_status === "Read") {
+                    return "Read";
+                }
+            }
+            return status;
+        };
+        frappe.ui.form.Control.__access_custom_patched = true;
+    }
+})();

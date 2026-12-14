@@ -1333,7 +1333,7 @@ def validate_appraisal_midterm_prerequisite(doc, method=None):
 
             # Also ensure competency ratings are not modified by employee
             for tbl in ["custom_behavioural_competencies", "custom_executive_technical_competencies", "custom_leadership_technical_competencies"]:
-                old_rows = frappe.db.sql(f"SELECT name, rating, annual_rating FROM `tab{tbl.replace('custom_', 'Appraisal ')}` WHERE parent=%s", (doc.name,), as_dict=True) if frappe.db.table_exists(f"tab{tbl.replace('custom_', 'Appraisal ')}") else []
+                old_rows = frappe.db.sql("SELECT name, rating, annual_rating FROM `tabCompetency Assessment Row` WHERE parent=%s AND parenttype='Appraisal' AND parentfield=%s", (doc.name, tbl), as_dict=True)
                 # If table exists in doc
                 new_rows = doc.get(tbl) or []
                 if old_rows and new_rows:

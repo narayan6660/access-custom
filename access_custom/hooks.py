@@ -26,7 +26,7 @@ app_license = "mit"
 
 # include js, css files in header of desk.html
 # app_include_css = "/assets/access_custom/css/access_custom.css"
-app_include_js = "/assets/access_custom/js/access_custom.js?v=20261214_115000"
+app_include_js = "/assets/access_custom/js/access_custom.js?v=20261214_160000"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/access_custom/css/access_custom.css"
@@ -145,6 +145,7 @@ has_permission = {
 override_doctype_class = {
     "Company": "access_custom.overrides.company.CustomCompany",
     "Appraisal Cycle": "access_custom.overrides.appraisal_cycle.CustomAppraisalCycle",
+    "Report": "access_custom.overrides.report.CustomReport",
 }
 
 # Document Events
@@ -207,6 +208,7 @@ doc_events = {
 scheduler_events = {
     "daily": [
         "access_custom.access_custom.doctype.consultant_contract.consultant_contract.check_and_mark_expired_contracts",
+        "access_custom.auto_renew_leaves.auto_renew_annual_leave_policy",
     ]
 }
 
@@ -220,7 +222,8 @@ scheduler_events = {
 #
 override_whitelisted_methods = {
     "frappe.model.workflow.get_transitions": "access_custom.contract_lifecycle.custom_get_transitions",
-    "frappe.model.workflow.apply_workflow": "access_custom.contract_lifecycle.custom_apply_workflow"
+    "frappe.model.workflow.apply_workflow": "access_custom.contract_lifecycle.custom_apply_workflow",
+    "frappe.desk.query_report.get_script": "access_custom.overrides.report.custom_get_script",
 }
 #
 # each overriding function accepts a `data` argument;
@@ -296,66 +299,42 @@ auto_cancel_exempted_doctypes = ["Auto Repeat"]
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
 
-# fixtures = [
-#     # Customizations & Scripts
-#     "Custom Field",
-#     "Property Setter",
-#     "Client Script",
-#     "Server Script",
-#     "Custom DocPerm",
-#     {"dt": "DocType", "filters": [["module", "=", "Access Custom"], ["custom", "=", 1]]},
-    
-#     # UI & Global Settings
-#     "Website Settings",
-#     "Navbar Settings",
-    
-#     # Workflows & Rules
-#     "Workflow",
-#     "Workflow State",
-#     "Workflow Action Master",
-#     
-#     # Notifications & Email Configuration
-#     "Notification",
-    
-#     # Policy Records
-#     "Company Policy",
-#     "Custom HTML Block"
-# ]
 fixtures = [
     # Customizations & Scripts
-    {"dt": "Role", "filters": [["name", "in", ["Line Manager", "CRM Manager"]]]},
+    {"dt": "Role", "filters": [["name", "in", ["Line Manager", "CRM Manager", "Access to Employee CV", "CEO Approver", "Contract Manager", "Employee Self Service", "Finance Approver", "HR Approver", "Lead Approver", "Legal Approver", "Reporting Manager", "Team Lead"]]]},
+    "Role Profile",
+    "Module Profile",
     {"dt": "DocType", "filters": [["module", "=", "Access Custom"], ["custom", "=", 1]]},
     "Custom Field",
     "Property Setter",
     "Client Script",
     "Server Script",
     "Custom DocPerm",
-     "Amendment Type",
-    
+    "Amendment Type",
+
     # UI & Global Settings
     "Website Settings",
     "Navbar Settings",
+    {"dt": "Web Form", "filters": [["name", "=", "job-application"]]},
 
-    
     # Workflows & Rules
     "Workflow",
     "Workflow State",
     "Workflow Action Master",
-    
+
     # Notifications & Email Configuration
     "Notification",
-    
-    # Policy Records
-    "Company Policy",
+
+    # Portal HTML Blocks (Company Policy records excluded to avoid test data)
     "Custom HTML Block",
-    
-    # Leave Management Setup
-    "Leave Type", 
+
+    # Leave Management Setup (only the 30 active country Leave Types + comp. off)
+    {"dt": "Leave Type", "filters": [["name", "in", ["Annual Leave (AL) - Dubai", "Annual Leave (AL) - Egypt", "Annual Leave (AL) - Singapore", "Bereavement Leave (BL) - Dubai", "Bereavement Leave (BL) - India", "Bereavement Leave (BL) - Singapore", "Bereavement Leave (BL) - US", "Casual Leave (CL) - Egypt", "Childcare Leave (CL) - Singapore", "Earned Leave (EL) - India", "Earned Leave (EL) - US", "Extended Childcare Leave (ECL) - Singapore", "Maternity Leave (ML) - Dubai", "Maternity Leave (ML) - Egypt", "Maternity Leave (ML) - India", "Maternity Leave (ML) - Singapore", "Maternity Leave (ML) - US", "Paternity Leave (PAL) - Dubai", "Paternity Leave (PAL) - India", "Paternity Leave (PAL) - Singapore", "Paternity Leave (PAL) - US", "Personal Leave (PL) - India", "Personal Leave (PL) - Singapore", "Personal Leave (PL) - US", "Sick Leave (SL) - Dubai", "Sick Leave (SL) - Egypt", "Sick Leave (SL) - India", "Sick Leave (SL) - Singapore", "Sick Leave (SL) - US", "comp. off"]]]},
     "Email Template",
 
     # Contract & Extension Templates & Print Formats
     {"dt": "Print Format", "filters": [["doc_type", "in", ["Consultant Contract", "Consultant Contract Extension", "Employment Contract", "Employment Contract Extension"]]]},
-    {"dt": "Contract Template"}
+    {"dt": "Contract Template"},
 ]
 
 
@@ -364,3 +343,5 @@ web_include_css = "/assets/access_custom/css/web_style.css"
 app_logo_url = "/assets/access_custom/images/logo.png"
 
 extend_bootinfo = ["access_custom.overrides.boot.extend_bootinfo"]
+
+after_migrate = ["access_custom.patches.setup_standard_overrides.execute"]

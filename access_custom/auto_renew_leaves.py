@@ -22,7 +22,7 @@ def auto_renew_annual_leave_policy():
     active_employees = frappe.get_all(
         "Employee",
         filters={"status": "Active"},
-        fields=["name", "employee_name", "date_of_joining"]
+        fields=["name", "employee_name", "date_of_joining", "relieving_date"]
     )
 
     for emp in active_employees:
@@ -61,12 +61,21 @@ def auto_renew_annual_leave_policy():
             if emp.date_of_joining and getdate(emp.date_of_joining) > getdate(year_start):
                 effective_from = emp.date_of_joining
 
+            # Respect relieving_date if employee is scheduled to leave within the current year
+            effective_to = year_end
+            if emp.get("relieving_date"):
+                rel_date = getdate(emp.relieving_date)
+                if rel_date < getdate(year_start):
+                    continue
+                if rel_date < getdate(year_end):
+                    effective_to = emp.relieving_date
+
             # Create standard Leave Policy Assignment document
             lpa = frappe.new_doc("Leave Policy Assignment")
             lpa.employee = emp.name
             lpa.leave_policy = policy_name
             lpa.effective_from = effective_from
-            lpa.effective_to = year_end
+            lpa.effective_to = effective_to
             lpa.carry_forward = carry_forward
             lpa.insert(ignore_permissions=True)
 

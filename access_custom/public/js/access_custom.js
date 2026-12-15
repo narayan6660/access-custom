@@ -601,3 +601,36 @@ setInterval(patchGridRowForm, 300);
         frappe.ui.form.Control.__access_custom_patched = true;
     }
 })();
+
+// Rename sidebar 'PUBLIC' section label to 'AHI Connect'
+(function () {
+    function renamePublicSidebarLabel() {
+        $('.standard-sidebar-section[data-title="Public"] .section-title').each(function () {
+            var $el = $(this);
+            if ($el.text().trim() !== "AHI Connect") {
+                $el.text("AHI Connect");
+            }
+            $el.css("text-transform", "none");
+        });
+    }
+
+    if (typeof frappe !== "undefined") {
+        frappe.after_ajax(renamePublicSidebarLabel);
+    }
+
+    $(document).ready(function () {
+        renamePublicSidebarLabel();
+        if (typeof MutationObserver !== "undefined") {
+            var observer = new MutationObserver(function () {
+                renamePublicSidebarLabel();
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+        }
+    });
+
+    $(document).on("app_ready page-change route-change", function () {
+        renamePublicSidebarLabel();
+        setTimeout(renamePublicSidebarLabel, 100);
+        setTimeout(renamePublicSidebarLabel, 400);
+    });
+})();

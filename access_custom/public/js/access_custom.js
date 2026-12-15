@@ -634,3 +634,45 @@ setInterval(patchGridRowForm, 300);
         setTimeout(renamePublicSidebarLabel, 400);
     });
 })();
+
+// Redirect navbar logo click & hidden Home page to Masters workspace
+(function () {
+    function redirectLogoAndHomeToMasters() {
+        var $logo = $(".navbar-brand.navbar-home");
+        if ($logo.length) {
+            if ($logo.attr("href") !== "/app/masters") {
+                $logo.attr("href", "/app/masters");
+            }
+            if (!$logo.data("ahiMastersBound")) {
+                $logo.data("ahiMastersBound", true);
+                $logo.on("click", function (e) {
+                    if (typeof frappe !== "undefined" && frappe.set_route) {
+                        e.preventDefault();
+                        frappe.set_route("Workspaces", "Masters");
+                    }
+                });
+            }
+        }
+
+        if (typeof frappe !== "undefined" && frappe.get_route) {
+            var route = frappe.get_route() || [];
+            if (
+                (route[0] === "Workspaces" && route[1] === "Home") ||
+                window.location.pathname === "/app" ||
+                window.location.pathname === "/app/" ||
+                window.location.pathname === "/app/home"
+            ) {
+                frappe.set_route("Workspaces", "Masters");
+            }
+        }
+    }
+
+    if (typeof frappe !== "undefined" && frappe.after_ajax) {
+        frappe.after_ajax(redirectLogoAndHomeToMasters);
+    }
+    $(document).ready(redirectLogoAndHomeToMasters);
+    $(document).on("app_ready page-change route-change", function () {
+        redirectLogoAndHomeToMasters();
+        setTimeout(redirectLogoAndHomeToMasters, 100);
+    });
+})();

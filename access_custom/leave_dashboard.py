@@ -59,7 +59,7 @@ def get_employee_leave_statement(employee: str, from_date: str = None, to_date: 
     # 2. Fetch active leave allocations for this employee in the period
     allocations = frappe.get_all(
         "Leave Allocation",
-        filters={"employee": employee, "docstatus": 1, "to_date": [">=", from_date]},
+        filters={"employee": employee, "docstatus": 1, "to_date": [">=", from_date], "from_date": ["<=", to_date]},
         fields=["leave_type", "total_leaves_allocated", "new_leaves_allocated", "from_date", "to_date"],
         order_by="leave_type asc"
     )
@@ -119,7 +119,7 @@ def get_employee_leave_statement(employee: str, from_date: str = None, to_date: 
     # Recent leave applications
     applications = frappe.get_all(
         "Leave Application",
-        filters={"employee": employee, "docstatus": ["!=", 2], "from_date": [">=", from_date]},
+        filters={"employee": employee, "docstatus": ["!=", 2], "from_date": ["between", [from_date, to_date]]},
         fields=["name", "leave_type", "from_date", "to_date", "total_leave_days", "status"],
         order_by="from_date desc",
         limit=10

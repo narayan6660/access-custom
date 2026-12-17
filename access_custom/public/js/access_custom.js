@@ -605,12 +605,19 @@ setInterval(patchGridRowForm, 300);
 // Rename sidebar 'PUBLIC' section label to 'AHI Connect'
 (function () {
     function renamePublicSidebarLabel() {
-        $('.standard-sidebar-section[data-title="Public"] .section-title').each(function () {
+        var $section = $('.standard-sidebar-section[data-title="Public"]');
+        var itemFontSize = $section.find('.sidebar-item-label').first().css('font-size') || '14px';
+        $section.find('.section-title').each(function () {
             var $el = $(this);
             if ($el.text().trim() !== "AHI Connect") {
                 $el.text("AHI Connect");
             }
-            $el.css("text-transform", "none");
+            $el.css({
+                "text-transform": "none",
+                "font-size": itemFontSize,
+                "font-weight": "700",
+                "letter-spacing": "normal"
+            });
         });
     }
 
@@ -635,20 +642,38 @@ setInterval(patchGridRowForm, 300);
     });
 })();
 
-// Redirect navbar logo click & hidden Home page to Masters workspace
+// Redirect navbar logo click & hidden Home page: HR/Admin -> Masters, others -> Policies
 (function () {
-    function redirectLogoAndHomeToMasters() {
+    function isHrOrAdminUser() {
+        if (typeof frappe === "undefined" || !frappe.session) return true;
+        if (frappe.session.user === "Administrator") return true;
+        if (frappe.user && frappe.user.has_role) {
+            return (
+                frappe.user.has_role("HR Manager") ||
+                frappe.user.has_role("HR User") ||
+                frappe.user.has_role("System Manager") ||
+                frappe.user.has_role("Administrator")
+            );
+        }
+        return true;
+    }
+
+    function redirectLogoAndHome() {
+        var hrUser = isHrOrAdminUser();
+        var targetWorkspace = hrUser ? "Masters" : "Policies";
+        var targetHref = hrUser ? "/app/masters" : "/app/policies";
+
         var $logo = $(".navbar-brand.navbar-home");
         if ($logo.length) {
-            if ($logo.attr("href") !== "/app/masters") {
-                $logo.attr("href", "/app/masters");
+            if ($logo.attr("href") !== targetHref) {
+                $logo.attr("href", targetHref);
             }
-            if (!$logo.data("ahiMastersBound")) {
-                $logo.data("ahiMastersBound", true);
+            if (!$logo.data("ahiHomeBound")) {
+                $logo.data("ahiHomeBound", true);
                 $logo.on("click", function (e) {
                     if (typeof frappe !== "undefined" && frappe.set_route) {
                         e.preventDefault();
-                        frappe.set_route("Workspaces", "Masters");
+                        frappe.set_route("Workspaces", targetWorkspace);
                     }
                 });
             }
@@ -656,24 +681,27 @@ setInterval(patchGridRowForm, 300);
 
         if (typeof frappe !== "undefined" && frappe.get_route) {
             var route = frappe.get_route() || [];
+            var p = window.location.pathname;
             if (
                 (route[0] === "Workspaces" && route[1] === "Home") ||
-                window.location.pathname === "/app" ||
-                window.location.pathname === "/app/" ||
-                window.location.pathname === "/app/home"
+                (!hrUser && route[0] === "Workspaces" && route[1] === "Masters") ||
+                p === "/app" ||
+                p === "/app/" ||
+                p === "/app/home" ||
+                (!hrUser && p === "/app/masters")
             ) {
-                frappe.set_route("Workspaces", "Masters");
+                frappe.set_route("Workspaces", targetWorkspace);
             }
         }
     }
 
     if (typeof frappe !== "undefined" && frappe.after_ajax) {
-        frappe.after_ajax(redirectLogoAndHomeToMasters);
+        frappe.after_ajax(redirectLogoAndHome);
     }
-    $(document).ready(redirectLogoAndHomeToMasters);
+    $(document).ready(redirectLogoAndHome);
     $(document).on("app_ready page-change route-change", function () {
-        redirectLogoAndHomeToMasters();
-        setTimeout(redirectLogoAndHomeToMasters, 100);
+        redirectLogoAndHome();
+        setTimeout(redirectLogoAndHome, 100);
     });
 })();
 
@@ -780,4 +808,182 @@ setInterval(patchGridRowForm, 300);
 
     $(document).on("app_ready", initIdleTracker);
     $(document).ready(initIdleTracker);
+})();
+
+// Show 'My Profile' instead of 'Employees' for non-HR users and open their Employee form directly
+(function () {
+    var cachedEmpId = undefined;
+    var fetchingEmp = false;
+
+    function isHrOrAdmin() {
+        if (typeof frappe === "undefined" || !frappe.session) return true;
+        if (frappe.session.user === "Administrator") return true;
+        if (frappe.user && frappe.user.has_role) {
+            return (
+                frappe.user.has_role("HR Manager") ||
+                frappe.user.has_role("HR User") ||
+                frappe.user.has_role("System Manager") ||
+                frappe.user.has_role("Administrator")
+            );
+        }
+        return true;
+    }
+
+    function getMyEmployeeId(cb) {
+        if (cachedEmpId !== undefined) {
+            cb(cachedEmpId);
+            return;
+        }
+        if (fetchingEmp) {
+            setTimeout(function () { getMyEmployeeId(cb); }, 100);
+            return;
+        }
+        fetchingEmp = true;
+        frappe.db.get_value("Employee", { user_id: frappe.session.user }, "name")
+            .then(function (r) {
+                cachedEmpId = (r && r.message && r.message.name) || null;
+                fetchingEmp = false;
+                cb(cachedEmpId);
+            })
+            .catch(function () {
+                cachedEmpId = null;
+                fetchingEmp = false;
+                cb(null);
+            });
+    }
+
+    function openMyProfile() {
+        getMyEmployeeId(function (empId) {
+            if (empId) {
+                frappe.set_route("Form", "Employee", empId);
+            } else {
+                frappe.msgprint(__("No Employee profile is linked to your user account."));
+            }
+        });
+    }
+
+    function applyMyProfileSidebar() {
+        if (typeof frappe === "undefined" || !frappe.session || frappe.session.user === "Guest") return;
+        if (isHrOrAdmin()) return;
+
+        var $links = $('a.item-anchor[href="/app/employees"], .sidebar-item-container[item-name="Employees"] a.item-anchor');
+        $links.each(function () {
+            var $link = $(this);
+            var $label = $link.find('.sidebar-item-label');
+            if ($label.length && $label.text().trim() !== "My Profile") {
+                $label.text("My Profile");
+            }
+            if ($link.attr("title") !== "My Profile") {
+                $link.attr("title", "My Profile");
+            }
+            if (!$link.data("ahiMyProfileBound")) {
+                $link.data("ahiMyProfileBound", true);
+                $link.on("click", function (e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openMyProfile();
+                });
+            }
+        });
+
+        if (frappe.get_route) {
+            var route = frappe.get_route() || [];
+            if (
+                (route[0] === "Workspaces" && route[1] === "Employees") ||
+                window.location.pathname === "/app/employees"
+            ) {
+                openMyProfile();
+            }
+        }
+    }
+
+    if (typeof frappe !== "undefined" && frappe.after_ajax) {
+        frappe.after_ajax(applyMyProfileSidebar);
+    }
+    $(document).ready(function () {
+        applyMyProfileSidebar();
+        if (typeof MutationObserver !== "undefined") {
+            var obs = new MutationObserver(applyMyProfileSidebar);
+            obs.observe(document.body, { childList: true, subtree: true });
+        }
+    });
+    $(document).on("app_ready page-change route-change", function () {
+        applyMyProfileSidebar();
+        setTimeout(applyMyProfileSidebar, 100);
+        setTimeout(applyMyProfileSidebar, 400);
+    });
+})();
+
+// Clicking HR in sidebar opens Employees (for HR/Admin) or My Profile (for others), while keeping Performance & Leaves expandable
+(function () {
+    function isHrOrAdminFlag() {
+        if (typeof frappe === "undefined" || !frappe.session) return true;
+        if (frappe.session.user === "Administrator") return true;
+        if (frappe.user && frappe.user.has_role) {
+            return (
+                frappe.user.has_role("HR Manager") ||
+                frappe.user.has_role("HR User") ||
+                frappe.user.has_role("System Manager") ||
+                frappe.user.has_role("Administrator")
+            );
+        }
+        return true;
+    }
+
+    function redirectFromHrWorkspace() {
+        if (typeof frappe === "undefined" || !frappe.session || frappe.session.user === "Guest") return;
+
+        // Bind direct click on HR sidebar item
+        $('a.item-anchor[href="/app/hr"], .sidebar-item-container[item-name="HR"] > .desk-sidebar-item > a.item-anchor').each(function () {
+            var $link = $(this);
+            if (!$link.data("ahiHrRedirectBound")) {
+                $link.data("ahiHrRedirectBound", true);
+                $link.on("click", function (e) {
+                    // Expand HR children if collapsed
+                    var $container = $link.closest(".sidebar-item-container");
+                    var $children = $container.children(".sidebar-child-item");
+                    if ($children.length && $children.hasClass("hide")) {
+                        $container.find(".drop-icon").first().trigger("click");
+                    }
+                    if (isHrOrAdminFlag()) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        frappe.set_route("Workspaces", "Employees");
+                    } else {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        var $myProfile = $('a.item-anchor[href="/app/employees"]').first();
+                        if ($myProfile.length) {
+                            $myProfile.trigger("click");
+                        } else {
+                            frappe.set_route("Workspaces", "Employees");
+                        }
+                    }
+                });
+            }
+        });
+
+        // Also redirect if user lands directly on /app/hr
+        if (frappe.get_route) {
+            var route = frappe.get_route() || [];
+            if ((route[0] === "Workspaces" && route[1] === "HR") || window.location.pathname === "/app/hr") {
+                frappe.set_route("Workspaces", "Employees");
+            }
+        }
+    }
+
+    if (typeof frappe !== "undefined" && frappe.after_ajax) {
+        frappe.after_ajax(redirectFromHrWorkspace);
+    }
+    $(document).ready(function () {
+        redirectFromHrWorkspace();
+        if (typeof MutationObserver !== "undefined") {
+            var obs = new MutationObserver(redirectFromHrWorkspace);
+            obs.observe(document.body, { childList: true, subtree: true });
+        }
+    });
+    $(document).on("app_ready page-change route-change", function () {
+        redirectFromHrWorkspace();
+        setTimeout(redirectFromHrWorkspace, 100);
+    });
 })();

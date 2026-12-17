@@ -677,9 +677,9 @@ setInterval(patchGridRowForm, 300);
     });
 })();
 
-// 15-minute idle auto-logout across all open ERP tabs
+// 10-minute idle auto-logout across all open ERP tabs
 (function () {
-    var IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+    var IDLE_TIMEOUT_MS = 10 * 60 * 1000;
     var CHECK_INTERVAL_MS = 15 * 1000;
     var THROTTLE_MS = 2000;
     var lastWrite = 0;

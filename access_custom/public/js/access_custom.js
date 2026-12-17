@@ -676,3 +676,108 @@ setInterval(patchGridRowForm, 300);
         setTimeout(redirectLogoAndHomeToMasters, 100);
     });
 })();
+
+// 15-minute idle auto-logout across all open ERP tabs
+(function () {
+    var IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+    var CHECK_INTERVAL_MS = 15 * 1000;
+    var THROTTLE_MS = 2000;
+    var lastWrite = 0;
+    var loggingOut = false;
+    var initialized = false;
+
+    function getStorageKey() {
+        var user = (typeof frappe !== "undefined" && frappe.session && frappe.session.user) || "";
+        return user && user !== "Guest" ? "ahi_last_activity_" + user : null;
+    }
+
+    function recordActivity(force) {
+        if (loggingOut) return;
+        var key = getStorageKey();
+        if (!key) return;
+        var now = Date.now();
+        if (!force && now - lastWrite < THROTTLE_MS) return;
+        lastWrite = now;
+        try {
+            localStorage.setItem(key, String(now));
+        } catch (e) {}
+    }
+
+    function performLogout() {
+        if (loggingOut) return;
+        loggingOut = true;
+        var key = getStorageKey();
+        try {
+            if (key) localStorage.removeItem(key);
+            localStorage.setItem("ahi_idle_logged_out", String(Date.now()));
+        } catch (e) {}
+
+        var redirect = function () {
+            window.location.href = "/login";
+        };
+        setTimeout(redirect, 2000);
+
+        if (typeof frappe !== "undefined" && frappe.call) {
+            frappe.call({
+                method: "logout",
+                callback: redirect,
+                error: redirect
+            });
+        } else {
+            redirect();
+        }
+    }
+
+    function checkIdle() {
+        if (loggingOut) return;
+        var key = getStorageKey();
+        if (!key) return;
+        var raw = null;
+        try {
+            raw = localStorage.getItem(key);
+        } catch (e) {}
+        if (!raw) {
+            recordActivity(true);
+            return;
+        }
+        var last = parseInt(raw, 10);
+        if (!isNaN(last) && Date.now() - last >= IDLE_TIMEOUT_MS) {
+            performLogout();
+        }
+    }
+
+    function initIdleTracker() {
+        if (initialized) return;
+        var key = getStorageKey();
+        if (!key) return;
+        initialized = true;
+
+        // Fresh login / page load starts or refreshes active timestamp
+        recordActivity(true);
+
+        var events = ["mousemove", "mousedown", "keydown", "scroll", "touchstart", "click"];
+        events.forEach(function (evt) {
+            document.addEventListener(evt, function () {
+                recordActivity(false);
+            }, { passive: true, capture: true });
+        });
+
+        document.addEventListener("visibilitychange", function () {
+            if (document.visibilityState === "visible") {
+                checkIdle();
+            }
+        });
+        window.addEventListener("focus", checkIdle);
+        window.addEventListener("storage", function (e) {
+            if (e.key === "ahi_idle_logged_out" && e.newValue && !loggingOut) {
+                loggingOut = true;
+                window.location.href = "/login";
+            }
+        });
+
+        setInterval(checkIdle, CHECK_INTERVAL_MS);
+    }
+
+    $(document).on("app_ready", initIdleTracker);
+    $(document).ready(initIdleTracker);
+})();

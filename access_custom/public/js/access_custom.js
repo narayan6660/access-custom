@@ -987,3 +987,94 @@ setInterval(patchGridRowForm, 300);
         setTimeout(redirectFromHrWorkspace, 100);
     });
 })();
+
+// Hide 'Appraisal Cycle' (in Performance) and 'Leave Type' (in Leaves) for non-HR/Admin employees
+(function () {
+    function canSeeHrMasterShortcuts() {
+        if (typeof frappe === "undefined" || !frappe.session) return true;
+        if (frappe.session.user === "Administrator") return true;
+        if (frappe.user && frappe.user.has_role) {
+            return (
+                frappe.user.has_role("HR Manager") ||
+                frappe.user.has_role("HR User") ||
+                frappe.user.has_role("HR Approver") ||
+                frappe.user.has_role("System Manager") ||
+                frappe.user.has_role("Administrator")
+            );
+        }
+        return true;
+    }
+
+    function hideHrMastersInWorkspaces() {
+        if (typeof frappe === "undefined" || !frappe.session || frappe.session.user === "Guest") return;
+
+        var route = (frappe.get_route && frappe.get_route()) || [];
+        var wsName = route[0] === "Workspaces" ? route[1] : "";
+        var pathName = window.location.pathname;
+
+        // Contract Mgmt: hide Consultant Master from everyone except Administrator / System Manager (including HR)
+        var isAdminOnly = (
+            frappe.session.user === "Administrator" ||
+            (frappe.user && frappe.user.has_role && (frappe.user.has_role("Administrator") || frappe.user.has_role("System Manager")))
+        );
+        if (!isAdminOnly && (wsName === "Contract Mgmt" || pathName === "/app/contract-mgmt")) {
+            $(".links-widget-box a.link-item").each(function () {
+                var $a = $(this);
+                var title = ($a.attr("title") || $a.find(".link-text").text() || $a.text() || "").trim();
+                var href = $a.attr("href") || "";
+                if (title === "Consultant Master" || href.indexOf("/app/consultant-master") !== -1) {
+                    $a.hide();
+                }
+            });
+        }
+
+        if (canSeeHrMasterShortcuts()) return;
+
+        // Performance: hide Appraisal Cycle shortcut
+        if (wsName === "Performance" || pathName === "/app/performance") {
+            $(".shortcut-widget-box").each(function () {
+                var $box = $(this);
+                var title = ($box.find(".widget-title").text() || $box.attr("aria-label") || "").trim();
+                if (title === "Appraisal Cycle") {
+                    var $col = $box.closest(".ce-block");
+                    ($col.length ? $col : $box).hide();
+                }
+            });
+        }
+
+        // Leaves: hide Leave Type link (and its empty Leaves card if no visible links remain)
+        if (wsName === "Leaves" || pathName === "/app/leaves") {
+            $(".links-widget-box").each(function () {
+                var $card = $(this);
+                $card.find("a.link-item").each(function () {
+                    var $a = $(this);
+                    var title = ($a.attr("title") || $a.find(".link-text").text() || $a.text() || "").trim();
+                    var href = $a.attr("href") || "";
+                    if (title === "Leave Type" || href.indexOf("/app/leave-type") !== -1) {
+                        $a.hide();
+                    }
+                });
+                if ($card.find("a.link-item:visible").length === 0) {
+                    var $col = $card.closest(".ce-block");
+                    ($col.length ? $col : $card).hide();
+                }
+            });
+        }
+    }
+
+    if (typeof frappe !== "undefined" && frappe.after_ajax) {
+        frappe.after_ajax(hideHrMastersInWorkspaces);
+    }
+    $(document).ready(function () {
+        hideHrMastersInWorkspaces();
+        if (typeof MutationObserver !== "undefined") {
+            var obs = new MutationObserver(hideHrMastersInWorkspaces);
+            obs.observe(document.body, { childList: true, subtree: true });
+        }
+    });
+    $(document).on("app_ready page-change route-change", function () {
+        hideHrMastersInWorkspaces();
+        setTimeout(hideHrMastersInWorkspaces, 100);
+        setTimeout(hideHrMastersInWorkspaces, 400);
+    });
+})();

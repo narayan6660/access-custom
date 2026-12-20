@@ -6583,13 +6583,13 @@
   "doctype_or_field": "DocField",
   "field_name": "reports_to",
   "is_system_generated": 0,
-  "modified": "2026-09-02 17:17:59.157082",
+  "modified": "2026-12-20 12:14:37.972114",
   "module": null,
   "name": "Employee-reports_to-reqd",
   "property": "reqd",
   "property_type": "Check",
   "row_name": null,
-  "value": "1"
+  "value": "0"
  },
  {
   "default_value": null,

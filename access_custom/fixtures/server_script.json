@@ -408,13 +408,13 @@
   "doctype_event": "Before Insert",
   "enable_rate_limit": 0,
   "event_frequency": "All",
-  "modified": "2026-09-17 19:47:31.089488",
+  "modified": "2026-12-20 13:08:12.889446",
   "module": null,
   "name": "Get Next Sub ID",
   "rate_limit_count": 5,
   "rate_limit_seconds": 86400,
   "reference_doctype": null,
-  "script": "\norganization = frappe.form_dict.get(\"organization\")\n\nif organization:\n    company_abbr = frappe.db.get_value(\"Company\", organization, \"abbr\") or organization[:3]\n    prefix = company_abbr.strip().upper() + \"-\"\n    \n    sub_ids = frappe.db.sql('''\n        SELECT org_employee_id FROM `tabEmployee Sub ID`\n        WHERE org_employee_id LIKE %s\n    ''', (f\"{prefix}%\",), as_dict=True)\n    \n    assoc_ids = frappe.db.sql('''\n        SELECT organization_employee_id FROM `tabEmployee Organization Association`\n        WHERE organization_employee_id LIKE %s\n    ''', (f\"{prefix}%\",), as_dict=True)\n\n    numbers = []\n    for item in sub_ids:\n        val = item.get(\"org_employee_id\") or \"\"\n        try:\n            numbers.append(int(val.split(\"-\")[-1]))\n        except:\n            pass\n    for item in assoc_ids:\n        val = item.get(\"organization_employee_id\") or \"\"\n        try:\n            numbers.append(int(val.split(\"-\")[-1]))\n        except:\n            pass\n\n    next_num = max(numbers) + 1 if numbers else 1\n    next_id = f\"{prefix}{str(next_num).zfill(3)}\"\n    \n    frappe.flags.sub_id = next_id\n",
+  "script": "organization = frappe.form_dict.get(\"organization\")\n\nif organization:\n    if \"global\" in organization.lower():\n        res = frappe.db.sql(\"SELECT `current` FROM `tabSeries` WHERE `name` = %s\", (\"AHI-GLB-\",), as_dict=True)\n        curr = int(res[0][\"current\"]) if res and res[0].get(\"current\") is not None else 0\n        frappe.flags.sub_id = f\"AHI-GLB-{str(curr + 1).zfill(3)}\"\n    else:\n        company_abbr = frappe.db.get_value(\"Company\", organization, \"abbr\") or organization[:3]\n        prefix = company_abbr.strip().upper() + \"-\"\n\n        sub_ids = frappe.db.sql('''\n            SELECT org_employee_id FROM `tabEmployee Sub ID`\n            WHERE org_employee_id LIKE %s\n        ''', (f\"{prefix}%\",), as_dict=True)\n\n        assoc_ids = frappe.db.sql('''\n            SELECT organization_employee_id FROM `tabEmployee Organization Association`\n            WHERE organization_employee_id LIKE %s\n        ''', (f\"{prefix}%\",), as_dict=True)\n\n        numbers = []\n        for item in sub_ids:\n            val = item.get(\"org_employee_id\") or \"\"\n            try:\n                numbers.append(int(val.split(\"-\")[-1]))\n            except:\n                pass\n        for item in assoc_ids:\n            val = item.get(\"organization_employee_id\") or \"\"\n            try:\n                numbers.append(int(val.split(\"-\")[-1]))\n            except:\n                pass\n\n        next_num = max(numbers) + 1 if numbers else 1\n        next_id = f\"{prefix}{str(next_num).zfill(3)}\"\n\n        frappe.flags.sub_id = next_id\n",
   "script_type": "API"
  },
  {

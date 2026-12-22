@@ -1078,3 +1078,30 @@ setInterval(patchGridRowForm, 300);
         setTimeout(hideHrMastersInWorkspaces, 400);
     });
 })();
+
+// Hide Comments and Activity sections globally for all non-Admin users
+(function () {
+    function applyGlobalTimelineVisibility() {
+        if (typeof frappe === "undefined") return;
+        var user = (frappe.session && frappe.session.user) || "";
+        var roles = (frappe.user_roles && Array.isArray(frappe.user_roles))
+            ? frappe.user_roles
+            : ((frappe.boot && frappe.boot.user && frappe.boot.user.roles) || []);
+        var isAdmin = user === "Administrator" || roles.indexOf("System Manager") !== -1;
+
+        if (!isAdmin) {
+            frappe.dom.set_style(
+                ".form-footer, .timeline, .new-timeline, .timeline-message-box, .comment-box { display: none !important; }",
+                "ahi-global-hide-comments-activity"
+            );
+        } else {
+            frappe.dom.set_style("", "ahi-global-hide-comments-activity");
+        }
+    }
+
+    if (typeof frappe !== "undefined" && frappe.after_ajax) {
+        frappe.after_ajax(applyGlobalTimelineVisibility);
+    }
+    $(document).ready(applyGlobalTimelineVisibility);
+    $(document).on("app_ready page-change route-change", applyGlobalTimelineVisibility);
+})();
